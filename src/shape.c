@@ -95,9 +95,9 @@ static void b3UpdateShapeAABBs( b3Shape* shape, b3AABB* fatAABB, b3WorldTransfor
 	*fatAABB = b3AABB_Inflate( aabb, margin );
 }
 
-static b3Shape* b3CreateShapeInternal( b3World* world, b3Body* body, b3WorldTransform bodyTransform, const b3ShapeDef* def,
-									   const void* geometry, b3ShapeType shapeType, b3Transform shapeTransform, b3Vec3 scale,
-									   bool haveShapeTransform )
+static b3Shape* b3CreateShapeInternal( b3World* world, b3Body* body, b3WorldTransform bodyTransform,
+									   const b3ShapeDef* def, const void* geometry, b3ShapeType shapeType,
+									   b3Transform shapeTransform, b3Vec3 scale, bool haveShapeTransform )
 {
 	int shapeId = b3AllocId( &world->shapeIdPool );
 
@@ -203,7 +203,8 @@ static b3Shape* b3CreateShapeInternal( b3World* world, b3Body* body, b3WorldTran
 		int materialCount = shape->compound->materialCount;
 		shape->materialCount = materialCount;
 		shape->materials = b3Alloc( materialCount * sizeof( b3SurfaceMaterial ) );
-		memcpy( shape->materials, b3GetCompoundMaterials( shape->compound ), materialCount * sizeof( b3SurfaceMaterial ) );
+		memcpy( shape->materials, b3GetCompoundMaterials( shape->compound ),
+				materialCount * sizeof( b3SurfaceMaterial ) );
 	}
 	else if ( def->materialCount > 1 && def->materials != NULL )
 	{
@@ -258,13 +259,30 @@ static b3Shape* b3CreateShapeInternal( b3World* world, b3Body* body, b3WorldTran
 	return shape;
 }
 
+static bool b3IsValidMaterial( const b3SurfaceMaterial* material )
+{
+	return b3IsValidFloat( material->density ) && material->density >= 0.0f && b3IsValidFloat( material->friction ) &&
+		   material->friction >= 0.0f && b3IsValidFloat( material->restitution ) && material->restitution >= 0.0f &&
+		   b3IsValidFloat( material->rollingResistance ) && material->rollingResistance >= 0.0f &&
+		   b3IsValidVec3( material->tangentVelocity );
+}
+
+static bool b3IsValidSphere( const b3Sphere* sphere )
+{
+	return b3IsValidVec3( sphere->center ) && b3IsValidFloat( sphere->radius ) && sphere->radius >= 0.0f;
+}
+
+static bool b3IsValidCapsule( const b3Capsule* capsule )
+{
+	return b3IsValidVec3( capsule->center1 ) && b3IsValidVec3( capsule->center2 ) &&
+		   b3IsValidFloat( capsule->radius ) && capsule->radius >= 0.0f;
+}
+
 static b3ShapeId b3CreateShape( b3BodyId bodyId, const b3ShapeDef* def, const void* geometry, b3ShapeType shapeType,
 								b3Transform transform, b3Vec3 scale, bool haveTransform )
 {
 	B3_CHECK_DEF( def );
-	B3_ASSERT( b3IsValidFloat( def->baseMaterial.friction ) && def->baseMaterial.friction >= 0.0f );
-	B3_ASSERT( b3IsValidFloat( def->baseMaterial.restitution ) && def->baseMaterial.restitution >= 0.0f );
-	B3_ASSERT( b3IsValidFloat( def->baseMaterial.density ) && def->baseMaterial.density >= 0.0f );
+	B3_CHECK_INPUT_RETURN( b3IsValidMaterial( &def->baseMaterial ), b3_nullShapeId );
 
 	b3World* world = b3GetUnlockedWorld( bodyId.world0 );
 	if ( world == NULL )
@@ -319,6 +337,8 @@ static b3ShapeId b3CreateShape( b3BodyId bodyId, const b3ShapeDef* def, const vo
 
 b3ShapeId b3CreateSphereShape( b3BodyId bodyId, const b3ShapeDef* def, const b3Sphere* sphere )
 {
+	B3_CHECK_INPUT_RETURN( sphere != NULL && b3IsValidSphere( sphere ), b3_nullShapeId );
+
 	b3ShapeId shapeId = b3CreateShape( bodyId, def, sphere, b3_sphereShape, b3Transform_identity, b3Vec3_one, false );
 	if ( shapeId.index1 != 0 )
 	{
@@ -333,6 +353,8 @@ b3ShapeId b3CreateSphereShape( b3BodyId bodyId, const b3ShapeDef* def, const b3S
 
 b3ShapeId b3CreateCapsuleShape( b3BodyId bodyId, const b3ShapeDef* def, const b3Capsule* capsule )
 {
+	B3_CHECK_INPUT_RETURN( capsule != NULL && b3IsValidCapsule( capsule ), b3_nullShapeId );
+
 	float lengthSqr = b3DistanceSquared( capsule->center1, capsule->center2 );
 	b3ShapeId shapeId;
 	if ( lengthSqr <= B3_LINEAR_SLOP * B3_LINEAR_SLOP )
@@ -357,14 +379,10 @@ b3ShapeId b3CreateCapsuleShape( b3BodyId bodyId, const b3ShapeDef* def, const b3
 
 b3ShapeId b3CreateHullShape( b3BodyId bodyId, const b3ShapeDef* def, const b3HullData* hull )
 {
+	B3_CHECK_INPUT_RETURN( hull != NULL, b3_nullShapeId );
 	B3_VALIDATE( b3IsValidHull( hull ) );
-	B3_ASSERT( hull->version == B3_HULL_VERSION );
-	B3_ASSERT( hull->hash != 0 );
-
-	if ( hull->version != B3_HULL_VERSION )
-	{
-		return b3_nullShapeId;
-	}
+	B3_CHECK_INPUT_RETURN( hull->version == B3_HULL_VERSION, b3_nullShapeId );
+	B3_CHECK_INPUT_RETURN( hull->hash != 0, b3_nullShapeId );
 
 	b3ShapeId shapeId = b3CreateShape( bodyId, def, hull, b3_hullShape, b3Transform_identity, b3Vec3_one, false );
 	if ( shapeId.index1 != 0 )
@@ -380,17 +398,15 @@ b3ShapeId b3CreateHullShape( b3BodyId bodyId, const b3ShapeDef* def, const b3Hul
 	return shapeId;
 }
 
-b3ShapeId b3CreateTransformedHullShape( b3BodyId bodyId, const b3ShapeDef* def, const b3HullData* hull, b3Transform transform,
-										b3Vec3 scale )
+b3ShapeId b3CreateTransformedHullShape( b3BodyId bodyId, const b3ShapeDef* def, const b3HullData* hull,
+										b3Transform transform, b3Vec3 scale )
 {
+	B3_CHECK_INPUT_RETURN( hull != NULL, b3_nullShapeId );
 	B3_VALIDATE( b3IsValidHull( hull ) );
-	B3_ASSERT( hull->version == B3_HULL_VERSION );
-	B3_ASSERT( hull->hash != 0 );
-
-	if ( hull->version != B3_HULL_VERSION )
-	{
-		return b3_nullShapeId;
-	}
+	B3_CHECK_INPUT_RETURN( hull->version == B3_HULL_VERSION, b3_nullShapeId );
+	B3_CHECK_INPUT_RETURN( hull->hash != 0, b3_nullShapeId );
+	B3_CHECK_INPUT_RETURN( b3IsValidTransform( transform ), b3_nullShapeId );
+	B3_CHECK_INPUT_RETURN( b3IsValidVec3( scale ), b3_nullShapeId );
 
 	b3ShapeId shapeId = b3CreateShape( bodyId, def, hull, b3_hullShape, transform, scale, true );
 	if ( shapeId.index1 != 0 )
@@ -412,14 +428,11 @@ b3ShapeId b3CreateTransformedHullShape( b3BodyId bodyId, const b3ShapeDef* def, 
 
 b3ShapeId b3CreateMeshShape( b3BodyId bodyId, const b3ShapeDef* def, const b3MeshData* mesh, b3Vec3 scale )
 {
+	B3_CHECK_INPUT_RETURN( mesh != NULL, b3_nullShapeId );
 	B3_VALIDATE( b3IsValidMesh( mesh ) );
-	B3_ASSERT( mesh->version == B3_MESH_VERSION );
-	B3_ASSERT( mesh->hash != 0 );
-
-	if ( mesh->version != B3_MESH_VERSION )
-	{
-		return b3_nullShapeId;
-	}
+	B3_CHECK_INPUT_RETURN( mesh->version == B3_MESH_VERSION, b3_nullShapeId );
+	B3_CHECK_INPUT_RETURN( mesh->hash != 0, b3_nullShapeId );
+	B3_CHECK_INPUT_RETURN( b3IsValidVec3( scale ), b3_nullShapeId );
 
 	b3ShapeId shapeId = b3CreateShape( bodyId, def, mesh, b3_meshShape, b3Transform_identity, scale, true );
 	if ( shapeId.index1 != 0 )
@@ -437,15 +450,12 @@ b3ShapeId b3CreateMeshShape( b3BodyId bodyId, const b3ShapeDef* def, const b3Mes
 
 b3ShapeId b3CreateHeightFieldShape( b3BodyId bodyId, const b3ShapeDef* def, const b3HeightFieldData* heightField )
 {
-	B3_ASSERT( heightField->version == B3_HEIGHT_FIELD_VERSION );
-	B3_ASSERT( heightField->hash != 0 );
+	B3_CHECK_INPUT_RETURN( heightField != NULL, b3_nullShapeId );
+	B3_CHECK_INPUT_RETURN( heightField->version == B3_HEIGHT_FIELD_VERSION, b3_nullShapeId );
+	B3_CHECK_INPUT_RETURN( heightField->hash != 0, b3_nullShapeId );
 
-	if ( heightField->version != B3_HEIGHT_FIELD_VERSION )
-	{
-		return b3_nullShapeId;
-	}
-
-	b3ShapeId shapeId = b3CreateShape( bodyId, def, heightField, b3_heightShape, b3Transform_identity, b3Vec3_one, false );
+	b3ShapeId shapeId =
+		b3CreateShape( bodyId, def, heightField, b3_heightShape, b3Transform_identity, b3Vec3_one, false );
 	if ( shapeId.index1 != 0 )
 	{
 		b3World* world = b3GetUnlockedWorld( bodyId.world0 );
@@ -461,14 +471,11 @@ b3ShapeId b3CreateHeightFieldShape( b3BodyId bodyId, const b3ShapeDef* def, cons
 
 b3ShapeId b3CreateBakedCompoundShape( b3BodyId bodyId, b3ShapeDef* def, const b3CompoundData* compound )
 {
-	B3_ASSERT( compound->version == B3_COMPOUND_VERSION );
+	B3_CHECK_INPUT_RETURN( compound != NULL, b3_nullShapeId );
+	B3_CHECK_INPUT_RETURN( compound->version == B3_COMPOUND_VERSION, b3_nullShapeId );
 
-	if ( compound->version != B3_COMPOUND_VERSION )
-	{
-		return b3_nullShapeId;
-	}
-
-	b3ShapeId shapeId = b3CreateShape( bodyId, def, compound, b3_compoundShape, b3Transform_identity, b3Vec3_one, false );
+	b3ShapeId shapeId =
+		b3CreateShape( bodyId, def, compound, b3_compoundShape, b3Transform_identity, b3Vec3_one, false );
 	if ( shapeId.index1 != 0 )
 	{
 		b3World* world = b3GetUnlockedWorld( bodyId.world0 );
@@ -486,7 +493,8 @@ b3ShapeId b3CreateVoxelShape( b3BodyId bodyId, const b3ShapeDef* def, const b3Vo
 {
 	B3_VALIDATE( voxels != NULL );
 	B3_VALIDATE( scale > 0 );
-	b3ShapeId shapeId = b3CreateShape( bodyId, def, voxels, b3_voxelShape, b3Transform_identity, b3Vec3Of( scale ), false );
+	b3ShapeId shapeId =
+		b3CreateShape( bodyId, def, voxels, b3_voxelShape, b3Transform_identity, b3Vec3Of( scale ), false );
 	if ( shapeId.index1 != 0 )
 	{
 		b3World* world = b3GetUnlockedWorld( bodyId.world0 );
@@ -881,7 +889,8 @@ b3ShapeExtent b3ComputeShapeExtent( const b3Shape* shape, b3Vec3 localCenter )
 			b3AABB aabb = shape->voxels.data->bounds;
 			b3Vec3 d1 = b3Sub( localCenter, aabb.lowerBound );
 			b3Vec3 d2 = b3Sub( aabb.upperBound, localCenter );
-			float face = b3MinFloat( b3MinFloat( b3MinFloat( d1.x, d2.x ), b3MinFloat( d1.y, d2.y ) ), b3MinFloat( d1.z, d2.z ) );
+			float face = b3MinFloat( b3MinFloat( b3MinFloat( d1.x, d2.x ), b3MinFloat( d1.y, d2.y ) ),
+									 b3MinFloat( d1.z, d2.z ) );
 			float halfWidth = 0.5f * shape->voxels.scale;
 			extent.minExtent = b3MaxFloat( face, halfWidth );
 			b3Vec3 p = b3FarthestPointOnAABB( aabb, localCenter );
@@ -1098,7 +1107,8 @@ int b3CollideMover( b3PlaneResult* planes, int planeCapacity, const b3Shape* sha
 	return planeCount;
 }
 
-void b3CreateShapeProxy( b3World* world, b3Shape* shape, b3BodyType type, b3WorldTransform transform, bool forcePairCreation )
+void b3CreateShapeProxy( b3World* world, b3Shape* shape, b3BodyType type, b3WorldTransform transform,
+						 bool forcePairCreation )
 {
 	B3_ASSERT( shape->proxyKey == B3_NULL_INDEX );
 
@@ -1106,8 +1116,8 @@ void b3CreateShapeProxy( b3World* world, b3Shape* shape, b3BodyType type, b3Worl
 	b3UpdateShapeAABBs( shape, fatAABB, transform, type );
 
 	// Create proxies in the broad-phase.
-	shape->proxyKey =
-		b3BroadPhase_CreateProxy( &world->broadPhase, type, *fatAABB, shape->filter.categoryBits, shape->id, forcePairCreation );
+	shape->proxyKey = b3BroadPhase_CreateProxy( &world->broadPhase, type, *fatAABB, shape->filter.categoryBits,
+												shape->id, forcePairCreation );
 	B3_ASSERT( B3_PROXY_TYPE( shape->proxyKey ) < b3_bodyTypeCount );
 }
 
@@ -1273,8 +1283,8 @@ bool b3Shape_IsSensor( b3ShapeId shapeId )
 // todo no tests
 b3WorldCastOutput b3Shape_RayCast( b3ShapeId shapeId, b3Pos origin, b3Vec3 translation )
 {
-	B3_ASSERT( b3IsValidPosition( origin ) );
-	B3_ASSERT( b3IsValidVec3( translation ) );
+	B3_CHECK_INPUT_RETURN( b3IsValidPosition( origin ), (b3WorldCastOutput){ 0 } );
+	B3_CHECK_INPUT_RETURN( b3IsValidVec3( translation ), (b3WorldCastOutput){ 0 } );
 
 	b3World* world = b3GetWorld( shapeId.world0 );
 	b3Shape* shape = b3GetShape( world, shapeId );
@@ -1302,7 +1312,7 @@ b3WorldCastOutput b3Shape_RayCast( b3ShapeId shapeId, b3Pos origin, b3Vec3 trans
 
 void b3Shape_SetDensity( b3ShapeId shapeId, float density, bool updateBodyMass )
 {
-	B3_ASSERT( b3IsValidFloat( density ) && density >= 0.0f );
+	B3_CHECK_INPUT( b3IsValidFloat( density ) && density >= 0.0f );
 
 	b3World* world = b3GetUnlockedWorld( shapeId.world0 );
 	if ( world == NULL )
@@ -1337,7 +1347,7 @@ float b3Shape_GetDensity( b3ShapeId shapeId )
 
 void b3Shape_SetFriction( b3ShapeId shapeId, float friction )
 {
-	B3_ASSERT( b3IsValidFloat( friction ) && friction >= 0.0f );
+	B3_CHECK_INPUT( b3IsValidFloat( friction ) && friction >= 0.0f );
 	b3World* world = b3GetWorld( shapeId.world0 );
 	B3_REC( world, ShapeSetFriction, shapeId, friction );
 	b3Shape* shape = b3GetShape( world, shapeId );
@@ -1354,7 +1364,7 @@ float b3Shape_GetFriction( b3ShapeId shapeId )
 
 void b3Shape_SetRestitution( b3ShapeId shapeId, float restitution )
 {
-	B3_ASSERT( b3IsValidFloat( restitution ) && restitution >= 0.0f );
+	B3_CHECK_INPUT( b3IsValidFloat( restitution ) && restitution >= 0.0f );
 	b3World* world = b3GetWorld( shapeId.world0 );
 	B3_REC( world, ShapeSetRestitution, shapeId, restitution );
 	b3Shape* shape = b3GetShape( world, shapeId );
@@ -1371,10 +1381,7 @@ float b3Shape_GetRestitution( b3ShapeId shapeId )
 
 void b3Shape_SetSurfaceMaterial( b3ShapeId shapeId, b3SurfaceMaterial surfaceMaterial )
 {
-	B3_ASSERT( b3IsValidFloat( surfaceMaterial.friction ) && surfaceMaterial.friction >= 0.0f );
-	B3_ASSERT( b3IsValidFloat( surfaceMaterial.restitution ) && surfaceMaterial.restitution >= 0.0f );
-	B3_ASSERT( b3IsValidFloat( surfaceMaterial.rollingResistance ) && surfaceMaterial.rollingResistance >= 0.0f );
-	B3_ASSERT( b3IsValidVec3( surfaceMaterial.tangentVelocity ) );
+	B3_CHECK_INPUT( b3IsValidMaterial( &surfaceMaterial ) );
 
 	b3World* world = b3GetWorld( shapeId.world0 );
 	B3_REC( world, ShapeSetSurfaceMaterial, shapeId, surfaceMaterial );
@@ -1399,10 +1406,7 @@ int b3Shape_GetMeshMaterialCount( b3ShapeId shapeId )
 
 void b3Shape_SetMeshMaterial( b3ShapeId shapeId, b3SurfaceMaterial surfaceMaterial, int index )
 {
-	B3_ASSERT( b3IsValidFloat( surfaceMaterial.friction ) && surfaceMaterial.friction >= 0.0f );
-	B3_ASSERT( b3IsValidFloat( surfaceMaterial.restitution ) && surfaceMaterial.restitution >= 0.0f );
-	B3_ASSERT( b3IsValidFloat( surfaceMaterial.rollingResistance ) && surfaceMaterial.rollingResistance >= 0.0f );
-	B3_ASSERT( b3IsValidVec3( surfaceMaterial.tangentVelocity ) );
+	B3_CHECK_INPUT( b3IsValidMaterial( &surfaceMaterial ) );
 
 	b3World* world = b3GetWorld( shapeId.world0 );
 	b3Shape* shape = b3GetShape( world, shapeId );
@@ -1463,8 +1467,8 @@ static void b3ResetProxy( b3World* world, b3Shape* shape, bool wakeBodies, bool 
 			b3BroadPhase_DestroyProxy( &world->broadPhase, shape->proxyKey );
 
 			bool forcePairCreation = true;
-			shape->proxyKey = b3BroadPhase_CreateProxy( &world->broadPhase, proxyType, *fatAABB, shape->filter.categoryBits,
-														shapeId, forcePairCreation );
+			shape->proxyKey = b3BroadPhase_CreateProxy( &world->broadPhase, proxyType, *fatAABB,
+														shape->filter.categoryBits, shapeId, forcePairCreation );
 		}
 		else
 		{
@@ -1665,6 +1669,8 @@ b3Voxels b3Shape_GetVoxels( b3ShapeId shapeId )
 
 void b3Shape_SetSphere( b3ShapeId shapeId, const b3Sphere* sphere )
 {
+	B3_CHECK_INPUT( sphere != NULL && b3IsValidSphere( sphere ) );
+
 	b3World* world = b3GetUnlockedWorld( shapeId.world0 );
 	if ( world == NULL )
 	{
@@ -1693,6 +1699,8 @@ void b3Shape_SetSphere( b3ShapeId shapeId, const b3Sphere* sphere )
 
 void b3Shape_SetCapsule( b3ShapeId shapeId, const b3Capsule* capsule )
 {
+	B3_CHECK_INPUT( capsule != NULL && b3IsValidCapsule( capsule ) );
+
 	b3World* world = b3GetUnlockedWorld( shapeId.world0 );
 	if ( world == NULL )
 	{
@@ -1721,8 +1729,9 @@ void b3Shape_SetCapsule( b3ShapeId shapeId, const b3Capsule* capsule )
 
 void b3Shape_SetHull( b3ShapeId shapeId, const b3HullData* hull )
 {
+	B3_CHECK_INPUT( hull != NULL );
 	B3_VALIDATE( b3IsValidHull( hull ) );
-	B3_VALIDATE( hull->hash != 0 );
+	B3_CHECK_INPUT( hull->hash != 0 );
 
 	b3World* world = b3GetUnlockedWorld( shapeId.world0 );
 	if ( world == NULL )
@@ -1770,8 +1779,8 @@ void b3Shape_SetHull( b3ShapeId shapeId, const b3HullData* hull )
 
 void b3Shape_SetMesh( b3ShapeId shapeId, const b3MeshData* meshData, b3Vec3 scale )
 {
-	B3_ASSERT( b3IsValidVec3( scale ) );
-	B3_ASSERT( meshData != NULL && b3IsValidMesh( meshData ) );
+	B3_CHECK_INPUT( b3IsValidVec3( scale ) );
+	B3_CHECK_INPUT( meshData != NULL && b3IsValidMesh( meshData ) );
 
 	b3World* world = b3GetUnlockedWorld( shapeId.world0 );
 	if ( world == NULL )
@@ -1893,7 +1902,8 @@ int b3Shape_GetContactData( b3ShapeId shapeId, b3ContactData* contactData, int c
 			b3Shape* shapeA = world->shapes.data + contact->shapeIdA;
 			b3Shape* shapeB = world->shapes.data + contact->shapeIdB;
 
-			contactData[index].contactId = (b3ContactId){ contact->contactId + 1, shapeId.world0, 0, contact->generation };
+			contactData[index].contactId =
+				(b3ContactId){ contact->contactId + 1, shapeId.world0, 0, contact->generation };
 			contactData[index].shapeIdA = (b3ShapeId){ shapeA->id + 1, shapeId.world0, shapeA->generation };
 			contactData[index].shapeIdB = (b3ShapeId){ shapeB->id + 1, shapeId.world0, shapeB->generation };
 			contactData[index].manifolds = contact->manifolds;
@@ -2017,6 +2027,11 @@ b3Vec3 b3Shape_GetClosestPoint( b3ShapeId shapeId, b3Vec3 target )
 // https://en.wikipedia.org/wiki/Lift_(force)
 void b3Shape_ApplyWind( b3ShapeId shapeId, b3Vec3 wind, float drag, float lift, float maxSpeed, bool wake )
 {
+	B3_CHECK_INPUT( b3IsValidVec3( wind ) );
+	B3_CHECK_INPUT( b3IsValidFloat( drag ) );
+	B3_CHECK_INPUT( b3IsValidFloat( lift ) );
+	B3_CHECK_INPUT( b3IsValidFloat( maxSpeed ) );
+
 	b3World* world = b3GetWorld( shapeId.world0 );
 	if ( world == NULL )
 	{
@@ -2257,7 +2272,8 @@ static bool b3MeshTimeOfImpactFcn( b3Vec3 a, b3Vec3 b, b3Vec3 c, int triangleInd
 		return true;
 	}
 
-	if ( toiContext->isSensor == false && offset1 - offset2 < toiContext->fallbackRadius && offset2 > toiContext->fallbackRadius )
+	if ( toiContext->isSensor == false && offset1 - offset2 < toiContext->fallbackRadius &&
+		 offset2 > toiContext->fallbackRadius )
 	{
 		// Finished in front
 		return true;
@@ -2280,7 +2296,8 @@ static bool b3MeshTimeOfImpactFcn( b3Vec3 a, b3Vec3 b, b3Vec3 c, int triangleInd
 	{
 		// fallback to TOI of a small circle around the fast shape centroid
 		b3TOIInput fallbackInput = toiContext->toiInput;
-		fallbackInput.proxyB = (b3ShapeProxy){ &toiContext->localCentroidB, 1, toiContext->fallbackRadius + B3_LINEAR_SLOP };
+		fallbackInput.proxyB =
+			(b3ShapeProxy){ &toiContext->localCentroidB, 1, toiContext->fallbackRadius + B3_LINEAR_SLOP };
 		output = b3TimeOfImpact( &fallbackInput );
 
 		if ( 0.0f < output.fraction && output.fraction < toiContext->toiInput.maxFraction )
@@ -2366,7 +2383,8 @@ static bool b3CompoundTimeOfImpactFcn( const b3CompoundData* compound, int child
 				b3InvTransformPoint( meshWorldTransform, b3TransformPoint( xfB2, meshContext.localCentroidB ) );
 
 			// Bounds local to mesh
-			b3AABB localBounds = b3AABB_Transform( b3InvertTransform( child.transform ), toiContext->localSweepBoundsB );
+			b3AABB localBounds =
+				b3AABB_Transform( b3InvertTransform( child.transform ), toiContext->localSweepBoundsB );
 
 			b3QueryMesh( &child.mesh, localBounds, b3MeshTimeOfImpactFcn, &meshContext );
 
@@ -2401,7 +2419,8 @@ static bool b3CompoundTimeOfImpactFcn( const b3CompoundData* compound, int child
 	return true;
 }
 
-static b3TOIOutput b3VoxelTimeOfImpact( b3Shape* shapeA, b3Shape* shapeB, b3Sweep* sweepA, b3Sweep* sweepB, float maxFraction )
+static b3TOIOutput b3VoxelTimeOfImpact( b3Shape* shapeA, b3Shape* shapeB, b3Sweep* sweepA, b3Sweep* sweepB,
+										float maxFraction )
 {
 	// TODO: implement b3VoxelTimeOfImpact
 	B3_UNUSED( shapeA );

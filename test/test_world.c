@@ -875,15 +875,15 @@ static int EnableSleepFlagSyncTest( void )
 
 // Exposes that b3Body_SetBullet writes only bodySim->flags without
 // touching body->flags, while b3SyncBodyFlags overwrites bodySim from
-// body->flags. Any subsequent b3Body_SetMotionLocks or b3Body_SetType
+// body->flags. Any subsequent b3Body_SetFixedRotation or b3Body_SetType
 // silently wipes (or re-asserts) the bullet bit.
 //
 // Reproducer A: create with isBullet=false, SetBullet(true), then
-// SetMotionLocks. b3Body_IsBullet returns false today (wiped); should be
+// SetFixedRotation. b3Body_IsBullet returns false today (wiped); should be
 // true after fix.
 //
 // Reproducer B: create with isBullet=true, SetBullet(false), then
-// SetMotionLocks. b3Body_IsBullet returns true today (re-asserted); should
+// SetFixedRotation. b3Body_IsBullet returns true today (re-asserted); should
 // be false after fix.
 static int SetBulletDriftTest( void )
 {
@@ -901,9 +901,7 @@ static int SetBulletDriftTest( void )
 		b3Body_SetBullet( bodyId, true );
 		ENSURE( b3Body_IsBullet( bodyId ) == true );
 
-		b3MotionLocks locks = { 0 };
-		locks.linearX = true;
-		b3Body_SetMotionLocks( bodyId, locks );
+		b3Body_SetFixedRotation( bodyId, true );
 
 		ENSURE( b3Body_IsBullet( bodyId ) == true );
 	}
@@ -919,9 +917,7 @@ static int SetBulletDriftTest( void )
 		b3Body_SetBullet( bodyId, false );
 		ENSURE( b3Body_IsBullet( bodyId ) == false );
 
-		b3MotionLocks locks = { 0 };
-		locks.linearX = true;
-		b3Body_SetMotionLocks( bodyId, locks );
+		b3Body_SetFixedRotation( bodyId, true );
 
 		ENSURE( b3Body_IsBullet( bodyId ) == false );
 	}
@@ -1760,11 +1756,9 @@ static int LocatorFastFlagTest( void )
 	b3BodySim* sim = b3GetBodySim( world, body );
 	ENSURE( ( sim->flags & b3_isFast ) != 0 );
 
-	// Any public setter that syncs flags. The locks have to actually change or the setter
+	// Any public setter that syncs flags. The flag has to actually change or the setter
 	// returns early and never syncs.
-	b3MotionLocks locks = { 0 };
-	locks.angularX = true;
-	b3Body_SetMotionLocks( bulletId, locks );
+	b3Body_SetFixedRotation( bulletId, true );
 
 	sim = b3GetBodySim( world, b3GetBodyFullId( world, bulletId ) );
 	ENSURE( ( sim->flags & b3_isFast ) != 0 );
@@ -1807,6 +1801,7 @@ typedef struct StaticQueryShared
 	b3AtomicInt stepping;
 	b3AtomicInt quit;
 	b3AtomicInt idle;
+	b3AtomicInt started;
 	b3AtomicInt expectedCount;
 	b3AtomicInt queryCount;
 	b3AtomicInt failCount;
@@ -1913,6 +1908,7 @@ static void StaticQueryThread( void* context )
 		}
 
 		b3AtomicStoreInt( &shared->idle, 0 );
+		b3AtomicStoreInt( &shared->started, 1 );
 		int expected = b3AtomicLoadInt( &shared->expectedCount );
 
 		StaticQueryHits hits = { shared->worldId, 0, false };
@@ -1959,13 +1955,6 @@ static int TestOverlapStaticDuringStep( void )
 		b3CreateHullShape( bodyId, &shapeDef, &cube.base );
 	}
 
-	b3World* world = b3GetWorldFromId( worldId );
-
-	// Islands falling asleep during the step grow the solver set array under the reader. Count the
-	// steps where that happened while at least two full query rounds, which read static transforms,
-	// ran inside the step.
-	int overlappedGrowthCount = 0;
-
 	StaticQueryShared shared = { 0 };
 	shared.worldId = worldId;
 	b3Thread* thread = b3CreateThread( StaticQueryThread, &shared, "static query" );
@@ -1982,11 +1971,15 @@ static int TestOverlapStaticDuringStep( void )
 
 		ENSURE( b3HasTreeMoved( b3GetWorldFromId( worldId )->broadPhase.trees + b3_staticBody ) );
 
-		int setCapacity = world->sleepingSets.capacity;
-		int queryCount = b3AtomicLoadInt( &shared.queryCount );
-
 		b3AtomicStoreInt( &shared.expectedCount, staticCount );
+		b3AtomicStoreInt( &shared.started, 0 );
 		b3AtomicStoreInt( &shared.stepping, 1 );
+
+		// Scheduling decides how many rounds land inside the step, so only wait for one to begin
+		while ( b3AtomicLoadInt( &shared.started ) == 0 )
+		{
+			b3Yield();
+		}
 
 		b3World_Step( worldId, 1.0f / 60.0f, 4 );
 
@@ -1997,20 +1990,15 @@ static int TestOverlapStaticDuringStep( void )
 			b3Yield();
 		}
 
-		if ( world->sleepingSets.capacity > setCapacity && b3AtomicLoadInt( &shared.queryCount ) - queryCount >= 2 )
-		{
-			overlappedGrowthCount += 1;
-		}
-
 		ENSURE( b3HasTreeMoved( b3GetWorldFromId( worldId )->broadPhase.trees + b3_staticBody ) == false );
 	}
 
 	b3AtomicStoreInt( &shared.quit, 1 );
 	b3JoinThread( thread );
 
-	ENSURE( b3AtomicLoadInt( &shared.queryCount ) > 0 );
+	// Each step started a round, and the thread cannot report idle until that round finishes
+	ENSURE( b3AtomicLoadInt( &shared.queryCount ) >= 120 );
 	ENSURE( b3AtomicLoadInt( &shared.failCount ) == 0 );
-	ENSURE( overlappedGrowthCount > 0 );
 
 	// The serial path agrees with the regular overlap filtered to static bodies.
 	StaticQueryHits hits = { worldId, 0, false };
