@@ -183,7 +183,7 @@ public:
 	void CreateLooseBoxes()
 	{
 		b3ShapeDef shapeDef = b3DefaultShapeDef();
-		shapeDef.density = 150.0f;
+		shapeDef.baseMaterial.density = 150.0f;
 		b3BoxHull box = b3MakeBoxHull( 0.4f, 0.1f, 0.4f );
 
 		for ( int i = 0; i < 4; ++i )

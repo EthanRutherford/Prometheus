@@ -287,7 +287,7 @@ Wagon CreateWagon( b3WorldId worldId, const WagonDef* def )
 
 	float volume = 8.0f * bedHalfLength * bedHalfHeight * bedHalfWidth;
 	b3ShapeDef shapeDef = b3DefaultShapeDef();
-	shapeDef.density = def->mass / volume;
+	shapeDef.baseMaterial.density = def->mass / volume;
 	shapeDef.filter.categoryBits = def->categoryBits;
 	b3BoxHull bed = b3MakeOffsetBoxHull( bedHalfLength, bedHalfHeight, bedHalfWidth, bedCenter );
 	b3CreateHullShape( wagon.chassisId, &shapeDef, &bed.base );
@@ -300,7 +300,7 @@ Wagon CreateWagon( b3WorldId worldId, const WagonDef* def )
 	float axleRadius = 0.08f;
 	float axleHalfLength = wagon.halfTrack + halfWidth;
 	b3ShapeDef axleDef = b3DefaultShapeDef();
-	axleDef.density = 0.0f;
+	axleDef.baseMaterial.density = 0.0f;
 	axleDef.filter.categoryBits = def->categoryBits;
 	float axleX[2] = { 1.0f, -1.0f };
 	float axleY[2] = { frontRadius + travel, rearRadius + travel };

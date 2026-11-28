@@ -2431,7 +2431,7 @@ public:
 
 		b3BoxHull box = b3MakeBoxHull( m_boxHalf, m_boxHalf, m_boxHalf );
 		b3ShapeDef shapeDef = b3DefaultShapeDef();
-		shapeDef.density = m_boxMass / ( 8.0f * m_boxHalf * m_boxHalf * m_boxHalf );
+		shapeDef.baseMaterial.density = m_boxMass / ( 8.0f * m_boxHalf * m_boxHalf * m_boxHalf );
 
 		for ( int i = 0; i < 2; ++i )
 		{
