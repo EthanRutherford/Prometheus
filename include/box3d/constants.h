@@ -101,7 +101,7 @@ B3_API float b3GetLengthUnitsPerMeter( void );
 /// The maximum number of contact manifolds between shape pairs. Excess manifolds are dropped using heuristics until
 /// this number is reached. Culling can lead to contact dither across time steps. Contact recycling mitigates the
 /// dithering.
-#define B3_MAX_MANIFOLDS 16
+#define B3_MAX_MANIFOLDS 8
 
 /// The maximum number of contact points between two touching shapes.
 /// The default and minimum is 4 and this case uses a fast approximate hull to reduce the

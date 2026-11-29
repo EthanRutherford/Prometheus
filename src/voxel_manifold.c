@@ -1399,6 +1399,101 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 		clusterCount++;
 	}
 
+	// cull clusters greater than B3_MAX_MANIFOLDS
+	if ( clusterCount > B3_MAX_MANIFOLDS )
+	{
+		float* clusterSeparations = b3Bump( &arena, clusterCount * sizeof( float ) );
+		int* clusterRemap = b3Bump( &arena, clusterCount * sizeof( int ) );
+		for ( int i = 0; i < clusterCount; ++i )
+		{
+			clusterSeparations[i] = FLT_MAX;
+			clusterRemap[i] = B3_NULL_INDEX;
+		}
+
+		// Compute cluster separations.
+		for ( int i = 0; i < context.manifoldCount; ++i )
+		{
+			const b3LocalManifold* manifold = context.manifoldBuffer + i;
+			int clusterIndex = clusterMemberships[i];
+			for ( int j = 0; j < manifold->pointCount; ++j )
+			{
+				clusterSeparations[clusterIndex] = b3MinFloat( clusterSeparations[clusterIndex], manifold->points[j].separation );
+			}
+		}
+
+		int keptCount = 0;
+
+		// If there are 8 or more manifolds then find the best per octant region.
+		if ( B3_MAX_MANIFOLDS >= 8 )
+		{
+			int octantClusters[8] = { B3_NULL_INDEX, B3_NULL_INDEX, B3_NULL_INDEX, B3_NULL_INDEX,
+									  B3_NULL_INDEX, B3_NULL_INDEX, B3_NULL_INDEX, B3_NULL_INDEX };
+			for ( int i = 0; i < clusterCount; ++i )
+			{
+				b3Vec3 normal = clusters[i].normal;
+				int octant = ( normal.x > 0.0f ? 1 : 0 ) | ( normal.y > 0.0f ? 2 : 0 ) | ( normal.z > 0.0f ? 4 : 0 );
+				int best = octantClusters[octant];
+				if ( best == B3_NULL_INDEX || clusterSeparations[i] < clusterSeparations[best] )
+				{
+					octantClusters[octant] = i;
+				}
+			}
+
+			for ( int i = 0; i < 8; ++i )
+			{
+				if ( octantClusters[i] != B3_NULL_INDEX )
+				{
+					// This cluster wins the octant.
+					clusterRemap[octantClusters[i]] = 0;
+					keptCount += 1;
+				}
+			}
+		}
+
+		// If the octant culling left some capacity then find the deepest remaining clusters.
+		while ( keptCount < B3_MAX_MANIFOLDS )
+		{
+			int best = B3_NULL_INDEX;
+			for ( int i = 0; i < clusterCount; ++i )
+			{
+				if ( clusterRemap[i] != B3_NULL_INDEX )
+				{
+					continue;
+				}
+
+				if ( best == B3_NULL_INDEX || clusterSeparations[i] < clusterSeparations[best] )
+				{
+					best = i;
+				}
+			}
+
+			B3_ASSERT( best != B3_NULL_INDEX );
+
+			// This cluster wins the separation test.
+			clusterRemap[best] = 0;
+			keptCount += 1;
+		}
+
+		// Remap the winning clusters.
+		keptCount = 0;
+		for ( int i = 0; i < clusterCount; ++i )
+		{
+			if ( clusterRemap[i] != B3_NULL_INDEX )
+			{
+				clusters[keptCount] = clusters[i];
+				clusterRemap[i] = keptCount;
+				keptCount += 1;
+			}
+		}
+
+		for ( int i = 0; i < context.manifoldCount; ++i )
+		{
+			clusterMemberships[i] = clusterRemap[clusterMemberships[i]];
+		}
+
+		clusterCount = keptCount;
+	}
+
 	// Initialize the clusters
 	b3LocalManifoldPoint* clusterPoints = b3Bump( &arena, context.pointCount * sizeof( b3LocalManifoldPoint ) );
 	for ( int i = 0, j = 0; i < clusterCount; i++ )
@@ -1411,8 +1506,11 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 	// Clone candidate points into the clusters
 	for ( int i = 0; i < context.manifoldCount; i++ )
 	{
-		int clusterIdx = clusterMemberships[i];
-		VoxCluster* cluster = clusters + clusterIdx;
+		int clusterIndex = clusterMemberships[i];
+		if ( clusterIndex == B3_NULL_INDEX )
+			continue;
+
+		VoxCluster* cluster = clusters + clusterIndex;
 		const b3LocalManifold* m = context.manifoldBuffer + i;
 		for ( int j = 0; j < m->pointCount; j++ )
 		{
