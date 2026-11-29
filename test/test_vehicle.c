@@ -195,7 +195,7 @@ static uint32_t RunDeterminismScene( int workerCount )
 		bodyDef.position = (b3Pos){ 4.0f + 1.5f * (float)i, 0.08f, 0.725f };
 		b3BodyId boxId = b3CreateBody( worldId, &bodyDef );
 		b3ShapeDef shapeDef = b3DefaultShapeDef();
-		shapeDef.density = 150.0f;
+		shapeDef.baseMaterial.density = 150.0f;
 		b3BoxHull box = b3MakeBoxHull( 0.3f, 0.08f, 0.3f );
 		b3CreateHullShape( boxId, &shapeDef, &box.base );
 	}
