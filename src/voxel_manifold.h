@@ -12,20 +12,16 @@ typedef struct CacheRefreshContext
 	b3VoxelQueryCache* cache;
 } CacheRefreshContext;
 
-typedef struct VoxCandidatePoint
-{
-	b3Vec3 point;
-	b3Vec3 normal;
-	float separation;
-} VoxCandidatePoint;
-
 typedef struct VoxCollideContext
 {
 	b3VoxelQueryCache* cacheA;
 	b3VoxelQueryCache* cacheB;
 
-	VoxCandidatePoint* pointBuffer;
+	b3LocalManifoldPoint* pointBuffer;
 	int pointCount;
+
+	b3LocalManifold* manifoldBuffer;
+	int manifoldCount;
 
 	b3Voxels voxelsA;
 

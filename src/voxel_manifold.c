@@ -15,9 +15,8 @@
 #include "shape.h"
 #include "simd.h"
 
-#include <stdlib.h>
-
 #define CACHE_SOA_PADDING 8
+#define MANIFOLD_BUFFER_CAPACITY 64
 #define POINT_BUFFER_CAPACITY 256
 #define POINT_RECYCLE_TOL_2 ( B3_LINEAR_SLOP * B3_LINEAR_SLOP )
 
@@ -63,8 +62,9 @@ bool refreshVoxCache( b3VoxelQueryCache* cache, const b3VoxelData* voxels, b3AAB
 		return false;
 
 	// compute maximum possible voxels returned.
-	int maxVoxels = (int)( ( bounds.upperBound.x - bounds.lowerBound.x ) * ( bounds.upperBound.y - bounds.lowerBound.y ) *
-						   ( bounds.upperBound.z - bounds.lowerBound.z ) );
+	int maxVoxels =
+		(int)( ( bounds.upperBound.x - bounds.lowerBound.x ) * ( bounds.upperBound.y - bounds.lowerBound.y ) *
+			   ( bounds.upperBound.z - bounds.lowerBound.z ) );
 	maxVoxels = ( maxVoxels + CACHE_SOA_PADDING - 1 ) & ~( CACHE_SOA_PADDING - 1 );
 
 	// clear the cache and reserve space for the maximum possible voxels
@@ -132,7 +132,8 @@ static void collideVoxCapsule( VoxCollideContext* context, b3Transform bToA, b3A
 	b3Vec3 center2 = b3MulSV( invScale, b3TransformPoint( bToA, context->capsuleB->center2 ) );
 	b3Vec3 dir = b3Sub( center2, center1 );
 
-	// compute the query bounds for the voxel grid. This is the AABB of the capsule expanded by the speculative distance.
+	// compute the query bounds for the voxel grid. This is the AABB of the capsule expanded by the speculative
+	// distance.
 	b3Vec3 extent = b3Vec3Of( radius + specDist );
 	b3Vec3 capsuleMin = b3Min( center1, center2 );
 	b3Vec3 capsuleMax = b3Max( center1, center2 );
@@ -200,7 +201,8 @@ static void collideVoxCapsule( VoxCollideContext* context, b3Transform bToA, b3A
 		// detect if the capsule is near parallel with the reference face
 		b3Vec3 delta = b3Sub( closestSeg, closestVox );
 		b3Vec3 absDelta = b3Abs( delta );
-		int maxAxis = absDelta.x > absDelta.y ? ( absDelta.x > absDelta.z ? 0 : 2 ) : ( absDelta.y > absDelta.z ? 1 : 2 );
+		int maxAxis =
+			absDelta.x > absDelta.y ? ( absDelta.x > absDelta.z ? 0 : 2 ) : ( absDelta.y > absDelta.z ? 1 : 2 );
 		float maxDelta = FLT( absDelta, maxAxis );
 		float epsSqr = distSqr * 0.998f * 0.998f;
 
@@ -213,6 +215,12 @@ static void collideVoxCapsule( VoxCollideContext* context, b3Transform bToA, b3A
 			int altAxisA = ( maxAxis + 1 ) % 3;
 			int altAxisB = ( maxAxis + 2 ) % 3;
 			float t1 = 0.0f, t2 = 1.0f;
+
+			// prepare the local manifold
+			b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount;
+			m->normal = faceNormal;
+			m->points = context->pointBuffer + context->pointCount;
+			m->pointCount = 0;
 
 			// clip center1 to the reference face
 			{
@@ -272,10 +280,10 @@ static void collideVoxCapsule( VoxCollideContext* context, b3Transform bToA, b3A
 					b3Vec3 capsulePt = b3Sub( cp1, b3MulSV( radius, faceNormal ) );
 					b3Vec3 point = b3MulSV( 0.5f, b3Add( capsulePt, vp1 ) );
 
-					VoxCandidatePoint* cp = context->pointBuffer + context->pointCount++;
-					cp->point = b3MulSV( voxelsA.scale, point );
-					cp->normal = faceNormal;
-					cp->separation = ( sqrtf( distSqrn ) - radius ) * voxelsA.scale;
+					m->points[m->pointCount].point = b3MulSV( voxelsA.scale, point );
+					m->points[m->pointCount].separation = ( sqrtf( distSqrn ) - radius ) * voxelsA.scale;
+					m->pointCount++;
+					context->pointCount++;
 				}
 			}
 
@@ -342,12 +350,15 @@ static void collideVoxCapsule( VoxCollideContext* context, b3Transform bToA, b3A
 					b3Vec3 capsulePt = b3Sub( cp2, b3MulSV( radius, faceNormal ) );
 					b3Vec3 point = b3MulSV( 0.5f, b3Add( capsulePt, vp2 ) );
 
-					VoxCandidatePoint* cp = context->pointBuffer + context->pointCount++;
-					cp->point = b3MulSV( voxelsA.scale, point );
-					cp->normal = faceNormal;
-					cp->separation = ( sqrtf( distSqrn ) - radius ) * voxelsA.scale;
+					m->points[m->pointCount].point = b3MulSV( voxelsA.scale, point );
+					m->points[m->pointCount].separation = ( sqrtf( distSqrn ) - radius ) * voxelsA.scale;
+					m->pointCount++;
+					context->pointCount++;
 				}
 			}
+
+			if ( m->pointCount > 0 )
+				context->manifoldCount++;
 
 			continue;
 		}
@@ -363,10 +374,13 @@ static void collideVoxCapsule( VoxCollideContext* context, b3Transform bToA, b3A
 		b3Vec3 point = b3MulSV( 0.5f, b3Add( closestCaps, closestVox ) );
 
 		// add a candidate point for the contact
-		VoxCandidatePoint* cp = context->pointBuffer + context->pointCount++;
-		cp->point = b3MulSV( voxelsA.scale, point );
-		cp->normal = normal;
-		cp->separation = ( dist - radius ) * voxelsA.scale;
+		b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount++;
+		m->normal = normal;
+		m->points = context->pointBuffer + context->pointCount++;
+		m->pointCount = 1;
+
+		m->points[0].point = b3MulSV( voxelsA.scale, point );
+		m->points[0].separation = ( dist - radius ) * voxelsA.scale;
 	}
 }
 
@@ -472,9 +486,9 @@ static inline bool hullFacesVsVoxSAT( b3Vec3 voxCenter, b3Vec3* supportDirs, b3V
 	return false;
 }
 
-static inline bool voxEdgesVsHullSAT( b3Vec3 voxCenter, uint32_t flags, const b3HullHalfEdge* edges, int count, b3Vec3* edgeDirs,
-									  b3Vec3* offsets, b3Vec3* hullPoints, float specDist, float* bestSep, int* bestEdgeIndex,
-									  int* bestAxis )
+static inline bool voxEdgesVsHullSAT( b3Vec3 voxCenter, uint32_t flags, const b3HullHalfEdge* edges, int count,
+									  b3Vec3* edgeDirs, b3Vec3* offsets, b3Vec3* hullPoints, float specDist,
+									  float* bestSep, int* bestEdgeIndex, int* bestAxis )
 {
 	for ( int i = 0; i < count; i += 2 )
 	{
@@ -503,8 +517,10 @@ static inline bool voxEdgesVsHullSAT( b3Vec3 voxCenter, uint32_t flags, const b3
 			{
 				// check neighbor flags to see if this is a valid contact edge
 				int mask = 0;
-				mask = mask | ( FLT( offset, altAxis0 ) >= 0.0f ? posAxisNeighbors[altAxis0] : negAxisNeighbors[altAxis0] );
-				mask = mask | ( FLT( offset, altAxis1 ) >= 0.0f ? posAxisNeighbors[altAxis1] : negAxisNeighbors[altAxis1] );
+				mask = mask |
+					   ( FLT( offset, altAxis0 ) >= 0.0f ? posAxisNeighbors[altAxis0] : negAxisNeighbors[altAxis0] );
+				mask = mask |
+					   ( FLT( offset, altAxis1 ) >= 0.0f ? posAxisNeighbors[altAxis1] : negAxisNeighbors[altAxis1] );
 				if ( ( flags & mask ) == 0 )
 				{
 					*bestSep = sep;
@@ -520,7 +536,8 @@ static inline bool voxEdgesVsHullSAT( b3Vec3 voxCenter, uint32_t flags, const b3
 
 // copy of getSupportWide from convex_manifold.c
 #define B3_HULL_BIT_COUNT 7
-static inline int b3GetSupportWide( b3Vec3 normal, const float* vx, const float* vy, const float* vz, int n, float bias )
+static inline int b3GetSupportWide( b3Vec3 normal, const float* vx, const float* vy, const float* vz, int n,
+									float bias )
 {
 	const b3Vec3W4 normalW = b3SplatVW4( normal );
 	const b3FloatW4 biasV = b3SplatW4( bias );
@@ -597,7 +614,8 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 	for ( int i = 0; i < hullB->faceCount; i++ )
 	{
 		voxSupportDirs[i] = b3Neg( b3MulMV( bToAMat, hullPlanes[i].normal ) );
-		b3Vec3 corner = { copysignf( voxHalfExtent, voxSupportDirs[i].x ), copysignf( voxHalfExtent, voxSupportDirs[i].y ),
+		b3Vec3 corner = { copysignf( voxHalfExtent, voxSupportDirs[i].x ),
+						  copysignf( voxHalfExtent, voxSupportDirs[i].y ),
 						  copysignf( voxHalfExtent, voxSupportDirs[i].z ) };
 		voxSupportOffsets[i] = b3MulMV( aToBMat, corner );
 	}
@@ -622,10 +640,11 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 			// for our edges, there's a neat property we can take advantage of. Since we're operating in *voxel* space,
 			// all face normals are aligned with the coordinate axes, and all edge directions are also aligned with
 			// the coordinate axes. In addition, we're in voxel scale, which means that each edge direction is also a
-			// unit vector, so all of the voxel vectors are vectors with a 1/-1 component, and two 0 components. Taking the dot
-			// product of such a vector and another arbitrary vector, the 0s will cancel out, and the non-zero axis will be 1 *
-			// b[axis], so the whole dot product reduces down to just extracting the relevant component of the second vector. In
-			// addition, we reduce all 12 box edges down to just 3 unique directions aligned with the coordinate axes.
+			// unit vector, so all of the voxel vectors are vectors with a 1/-1 component, and two 0 components. Taking
+			// the dot product of such a vector and another arbitrary vector, the 0s will cancel out, and the non-zero
+			// axis will be 1 * b[axis], so the whole dot product reduces down to just extracting the relevant component
+			// of the second vector. In addition, we reduce all 12 box edges down to just 3 unique directions aligned
+			// with the coordinate axes.
 
 			int altAxis0 = ( axis + 1 ) % 3;
 			int altAxis1 = ( axis + 2 ) % 3;
@@ -711,17 +730,18 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 		if ( ( flags & b3_isFaceVoxel ) == b3_isFaceVoxel )
 		{
 			// face voxels have no edges or corners exposed, so we only care about penetration along face normals.
-			// We don't care if there is edge or corner penetration, since the edges and corners of this voxel are non-structural.
-			// This is safe, because a face voxel by definition has neighbor voxels, which will either be penetrated by
-			// a hull vertex, or have an edge or corner that penetrates the hull. So, any voxel edge or voxel corner penetration
-			// will be covered by a nearby voxel's structural features. This also avoids ghost collisions on voxel boundaries.
-			// It could be argued that checking the other axes could allow for early outs, but when we build the contacts for
-			// a face voxel, we only add hull vertices within the bounds of the exposed face. Worst case is bounded by the number
-			// of vertices on the hull's incident face, and the checks for each vertex are exclusively less-than operations.
-			// Compare that to checking all hull faces (AND edges), which is by definition more numerous than the number of
-			// vertices of a single face, and involve dot products, cross products, and other heavy math. Face voxels will
-			// typically be the most common type of voxel, and we cache the incident face per normal direction to amortize the
-			// cost across voxels, so face voxels are drastically cheaper than a full generic SAT test per voxel.
+			// We don't care if there is edge or corner penetration, since the edges and corners of this voxel are
+			// non-structural. This is safe, because a face voxel by definition has neighbor voxels, which will either
+			// be penetrated by a hull vertex, or have an edge or corner that penetrates the hull. So, any voxel edge or
+			// voxel corner penetration will be covered by a nearby voxel's structural features. This also avoids ghost
+			// collisions on voxel boundaries. It could be argued that checking the other axes could allow for early
+			// outs, but when we build the contacts for a face voxel, we only add hull vertices within the bounds of the
+			// exposed face. Worst case is bounded by the number of vertices on the hull's incident face, and the checks
+			// for each vertex are exclusively less-than operations. Compare that to checking all hull faces (AND
+			// edges), which is by definition more numerous than the number of vertices of a single face, and involve
+			// dot products, cross products, and other heavy math. Face voxels will typically be the most common type of
+			// voxel, and we cache the incident face per normal direction to amortize the cost across voxels, so face
+			// voxels are drastically cheaper than a full generic SAT test per voxel.
 
 			// if there was no exposed face plane with penetration, exit early
 			if ( normalAxisA == -1 )
@@ -749,6 +769,12 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 				hullIncFaceIndices[cacheKey] = b3FindIncidentFace( hullB, normalInB, supportIndex );
 			}
 
+			// prepare the local manifold
+			b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount;
+			m->normal = bestNormalA;
+			m->points = context->pointBuffer + context->pointCount;
+			m->pointCount = 0;
+
 			// iterate face vertices to find candidate contact points
 			int incFaceIndex = hullIncFaceIndices[cacheKey];
 			const b3HullFace* incFace = &hullFaces[incFaceIndex];
@@ -766,17 +792,21 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 				}
 
 				float vh = FLT( pt, normalAxisA );
-				float vv = FLT( bestNormalA, normalAxisA ) < 0 ? FLT( voxMin, normalAxisA ) : FLT( voxMax, normalAxisA );
+				float vv =
+					FLT( bestNormalA, normalAxisA ) < 0 ? FLT( voxMin, normalAxisA ) : FLT( voxMax, normalAxisA );
 				float sep = FLT( bestNormalA, normalAxisA ) < 0 ? vv - vh : vh - vv;
 				FLT( pt, normalAxisA ) = ( vh + vv ) * 0.5f;
 
 				// create a contact point for this hull vertex inside the voxel
-				VoxCandidatePoint* cp = context->pointBuffer + context->pointCount++;
-				cp->point = b3MulSV( voxelsA.scale, pt );
-				cp->normal = bestNormalA;
-				cp->separation = sep * voxelsA.scale;
+				m->points[m->pointCount].point = b3MulSV( voxelsA.scale, pt );
+				m->points[m->pointCount].separation = sep * voxelsA.scale;
+				m->pointCount++;
+				context->pointCount++;
 			}
 			while ( edgeIndex != incFace->edge );
+
+			if ( m->pointCount > 0 )
+				context->manifoldCount++;
 
 			continue;
 		}
@@ -785,8 +815,8 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 		// TODO: can we skip this for edge voxels, by the same logic we use on face voxels?
 		float bestSepB = -FLT_MAX;
 		int bestFaceIndexB = -1;
-		if ( hullFacesVsVoxSAT( vcInB, voxSupportDirs, voxSupportOffsets, flags, hullPlanes, hullB->faceCount, &bestSepB,
-								&bestFaceIndexB ) )
+		if ( hullFacesVsVoxSAT( vcInB, voxSupportDirs, voxSupportOffsets, flags, hullPlanes, hullB->faceCount,
+								&bestSepB, &bestFaceIndexB ) )
 		{
 			continue;
 		}
@@ -795,8 +825,8 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 		float bestSepE = -FLT_MAX;
 		int bestEdgeIndexB = -1;
 		int bestAxisA = -1;
-		if ( voxEdgesVsHullSAT( voxCenter, flags, hullEdges, hullB->edgeCount, edgeDirs, edgeOffsets, hullPoints, specDist,
-								&bestSepE, &bestEdgeIndexB, &bestAxisA ) )
+		if ( voxEdgesVsHullSAT( voxCenter, flags, hullEdges, hullB->edgeCount, edgeDirs, edgeOffsets, hullPoints,
+								specDist, &bestSepE, &bestEdgeIndexB, &bestAxisA ) )
 		{
 			continue;
 		}
@@ -1051,22 +1081,33 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 				}
 			}
 
+			// prepare the local manifold
+			b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount;
+			m->normal = bestNormalA;
+			m->points = context->pointBuffer + context->pointCount;
+			m->pointCount = 0;
+
 			// add contacts for each point that survived clipping
 			for ( int i = 0; i < srcPolyCount; i++ )
 			{
 				b3Vec3 pt = srcPoly[i];
 				float vh = FLT( pt, normalAxisA );
-				float vv = FLT( bestNormalA, normalAxisA ) < 0 ? FLT( voxMin, normalAxisA ) : FLT( voxMax, normalAxisA );
+				float vv =
+					FLT( bestNormalA, normalAxisA ) < 0 ? FLT( voxMin, normalAxisA ) : FLT( voxMax, normalAxisA );
 				float sep = FLT( bestNormalA, normalAxisA ) < 0 ? vv - vh : vh - vv;
 				FLT( pt, normalAxisA ) = ( vh + vv ) * 0.5f;
 
 				// create a contact point for this vertex inside the voxel
-				VoxCandidatePoint* cp = context->pointBuffer + context->pointCount++;
-				cp->point = b3MulSV( voxelsA.scale, pt );
-				cp->normal = bestNormalA;
-				cp->separation = sep * voxelsA.scale;
-				clipSep = b3MinFloat( clipSep, cp->separation );
+				m->points[m->pointCount].point = b3MulSV( voxelsA.scale, pt );
+				m->points[m->pointCount].separation = sep * voxelsA.scale;
+				m->pointCount++;
+				context->pointCount++;
+
+				clipSep = b3MinFloat( clipSep, m->points[m->pointCount].separation );
 			}
+
+			if ( m->pointCount > 0 )
+				context->manifoldCount++;
 		}
 		else
 		{
@@ -1089,7 +1130,8 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 				true, // sentinel for edges created during clipping, which are not part of the original face
 			};
 
-			b3Vec3 normalOffset = b3MulSV( copysignf( voxHalfExtent, FLT( dir, normalAxis ) ), COLUMN( aToBMat, normalAxis ) );
+			b3Vec3 normalOffset =
+				b3MulSV( copysignf( voxHalfExtent, FLT( dir, normalAxis ) ), COLUMN( aToBMat, normalAxis ) );
 			b3Vec3 altOffset0 = b3MulSV( voxHalfExtent, COLUMN( aToBMat, altAxis0 ) );
 			b3Vec3 altOffset1 = b3MulSV( voxHalfExtent, COLUMN( aToBMat, altAxis1 ) );
 
@@ -1180,6 +1222,12 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 			}
 			while ( edgeIndex != faceB->edge );
 
+			// prepare the local manifold
+			b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount;
+			m->normal = b3Neg( b3MulMV( bToAMat, planeB->normal ) );
+			m->points = context->pointBuffer + context->pointCount;
+			m->pointCount = 0;
+
 			// add contacts for each point that survived clipping
 			for ( int i = 0, j = srcPolyCount - 1; i < srcPolyCount; j = i, i++ )
 			{
@@ -1192,14 +1240,17 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 				b3Vec3 point = srcPoly[i];
 				float sep = b3PlaneSeparation( *planeB, point );
 				b3Vec3 pt = transformPointMat( bToAMat, bToA.p, point );
-				b3Vec3 normal = b3MulMV( bToAMat, planeB->normal );
 
-				VoxCandidatePoint* cp = context->pointBuffer + context->pointCount++;
-				cp->point = pt;
-				cp->normal = b3Neg( normal );
-				cp->separation = sep;
-				clipSep = b3MinFloat( clipSep, cp->separation );
+				m->points[m->pointCount].point = pt;
+				m->points[m->pointCount].separation = sep;
+				m->pointCount++;
+				context->pointCount++;
+
+				clipSep = b3MinFloat( clipSep, m->points[m->pointCount].separation );
 			}
+
+			if ( m->pointCount > 0 )
+				context->manifoldCount++;
 		}
 
 		// attempt edge contact if it is better.
@@ -1232,10 +1283,14 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 			float separation = b3Dot( normal, b3Sub( result.point2, result.point1 ) );
 			b3Vec3 point = b3MulSV( 0.5f, b3Add( result.point1, result.point2 ) );
 
-			VoxCandidatePoint* cp = context->pointBuffer + context->pointCount++;
-			cp->point = b3MulSV( voxelsA.scale, point );
-			cp->normal = normal;
-			cp->separation = separation * voxelsA.scale;
+			b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount++;
+			m->normal = normal;
+			m->points = context->pointBuffer + context->pointCount++;
+
+			m->points[0].point = b3MulSV( voxelsA.scale, point );
+			m->points[0].separation = separation * voxelsA.scale;
+
+			m->pointCount = 1;
 		}
 	}
 }
@@ -1256,8 +1311,8 @@ typedef struct VoxCluster
 	int count;
 } VoxCluster;
 
-bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contact, const b3Shape* shapeA, b3WorldTransform xfA,
-							  const b3Shape* shapeB, b3WorldTransform xfB, b3Arena arena )
+bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contact, const b3Shape* shapeA,
+							  b3WorldTransform xfA, const b3Shape* shapeB, b3WorldTransform xfB, b3Arena arena )
 {
 	B3_ASSERT( shapeA->type == b3_voxelShape );
 	B3_ASSERT( shapeB->type == b3_voxelShape || shapeB->type == b3_sphereShape || shapeB->type == b3_capsuleShape ||
@@ -1270,7 +1325,8 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 	context.voxelsA = shapeA->voxels;
 	context.cacheA = &contact->voxelContact.queryCacheA;
 	context.cacheB = &contact->voxelContact.queryCacheB;
-	context.pointBuffer = b3Bump( &arena, POINT_BUFFER_CAPACITY * sizeof( VoxCandidatePoint ) );
+	context.pointBuffer = b3Bump( &arena, POINT_BUFFER_CAPACITY * sizeof( b3LocalManifoldPoint ) );
+	context.manifoldBuffer = b3Bump( &arena, MANIFOLD_BUFFER_CAPACITY * sizeof( b3LocalManifold ) );
 
 	b3Transform transformBtoA = b3InvMulWorldTransforms( xfA, xfB );
 
@@ -1310,22 +1366,24 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 
 	float collideMs = b3GetMilliseconds( ticks );
 
-	// Cluster the manifold points by normal direction.
+	// Cluster the manifolds by normal direction.
 	const float clusterThreshold = 0.996f;
-	VoxCluster* clusters = b3Bump( &arena, context.pointCount * sizeof( VoxCluster ) );
-	int* clusterMemberships = b3Bump( &arena, context.pointCount * sizeof( int ) );
+	VoxCluster* clusters = b3Bump( &arena, context.manifoldCount * sizeof( VoxCluster ) );
+	int* clusterMemberships = b3Bump( &arena, context.manifoldCount * sizeof( int ) );
 	int clusterCount = 0;
-	for ( int i = 0; i < context.pointCount; i++ )
+	for ( int i = 0; i < context.manifoldCount; i++ )
 	{
 		clusterMemberships[i] = B3_NULL_INDEX;
-		VoxCandidatePoint* cp = context.pointBuffer + i;
+
+		const b3LocalManifold* m = context.manifoldBuffer + i;
+
 		for ( int j = 0; j < clusterCount; j++ )
 		{
 			VoxCluster* cluster = clusters + j;
-			if ( b3Dot( cp->normal, cluster->normal ) > clusterThreshold )
+			if ( b3Dot( m->normal, cluster->normal ) > clusterThreshold )
 			{
 				clusterMemberships[i] = j;
-				cluster->capacity++;
+				cluster->capacity += m->pointCount;
 				break;
 			}
 		}
@@ -1334,9 +1392,9 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 			continue;
 
 		VoxCluster* cluster = clusters + clusterCount;
-		cluster->normal = cp->normal;
+		cluster->normal = m->normal;
 		clusterMemberships[i] = clusterCount;
-		cluster->capacity = 1;
+		cluster->capacity = m->pointCount;
 		cluster->count = 0;
 		clusterCount++;
 	}
@@ -1351,14 +1409,17 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 	}
 
 	// Clone candidate points into the clusters
-	for ( int i = 0; i < context.pointCount; i++ )
+	for ( int i = 0; i < context.manifoldCount; i++ )
 	{
-		VoxCandidatePoint* cp = context.pointBuffer + i;
 		int clusterIdx = clusterMemberships[i];
 		VoxCluster* cluster = clusters + clusterIdx;
-		b3LocalManifoldPoint* dstPt = cluster->points + cluster->count++;
-		dstPt->point = cp->point;
-		dstPt->separation = cp->separation;
+		const b3LocalManifold* m = context.manifoldBuffer + i;
+		for ( int j = 0; j < m->pointCount; j++ )
+		{
+			b3LocalManifoldPoint* dstPt = cluster->points + cluster->count++;
+			dstPt->point = m->points[j].point;
+			dstPt->separation = m->points[j].separation;
+		}
 	}
 
 	// Reduce clusters
@@ -1456,7 +1517,8 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 				{
 					b3ManifoldPoint* oldPt = matchedManifold->points + k;
 
-					if ( b3DistanceSquared( oldPt->anchorA, target->anchorA ) < POINT_RECYCLE_TOL_2 && oldPt->featureId != 0 )
+					if ( b3DistanceSquared( oldPt->anchorA, target->anchorA ) < POINT_RECYCLE_TOL_2 &&
+						 oldPt->featureId != 0 )
 					{
 						target->normalImpulse = oldPt->normalImpulse;
 						target->persisted = true;
@@ -1541,8 +1603,8 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 	else */
 	{
 		// Keep these updated in case the values on the shapes are modified
-		contact->friction = world->frictionCallback( materialsA[0].friction, materialsA[0].userMaterialId, materialB->friction,
-													 materialB->userMaterialId );
+		contact->friction = world->frictionCallback( materialsA[0].friction, materialsA[0].userMaterialId,
+													 materialB->friction, materialB->userMaterialId );
 		contact->restitution = world->restitutionCallback( materialsA[0].restitution, materialsA[0].userMaterialId,
 														   materialB->restitution, materialB->userMaterialId );
 		tangentVelocityA = materialsA[0].tangentVelocity;

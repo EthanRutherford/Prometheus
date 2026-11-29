@@ -152,15 +152,16 @@ void B3_WIDE( collideVoxSphere )( VoxCollideContext* context, b3Transform bToA, 
 		if ( accepted[i] == 0 )
 			continue;
 
-		VoxCandidatePoint* cp = context->pointBuffer + context->pointCount++;
-		cp->point.x = pointX[i];
-		cp->point.y = pointY[i];
-		cp->point.z = pointZ[i];
+		b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount++;
+		m->normal.x = normalX[i];
+		m->normal.y = normalY[i];
+		m->normal.z = normalZ[i];
+		m->points = context->pointBuffer + context->pointCount++;
 
-		cp->normal.x = normalX[i];
-		cp->normal.y = normalY[i];
-		cp->normal.z = normalZ[i];
-
-		cp->separation = separation[i];
+		m->points[0].point.x = pointX[i];
+		m->points[0].point.y = pointY[i];
+		m->points[0].point.z = pointZ[i];
+		m->points[0].separation = separation[i];
+		m->pointCount = 1;
 	}
 }
