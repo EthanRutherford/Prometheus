@@ -1619,7 +1619,7 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 	// offset of support vertex of B in A space, per face of A
 	b3Vec3 supportOffsetsBInA[3][2];
 
-	float edgeTolerance = B3_LINEAR_SLOP * vv.invScale;
+	// float edgeTolerance = B3_LINEAR_SLOP * vv.invScale;
 
 	{ // precompute support points (vertices on A) for B's faces
 		float voxHalfExtent = 0.5f;
@@ -1726,10 +1726,9 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 				b3Vec3 corner = b3Add( incSide, b3MulSV( 0.5f * j, COLUMN( vv.aToBMat, incAltAxis1 ) ) );
 
 				if ( FLT( corner, refAltAxis0 ) < FLT( centerB, refAltAxis0 ) - 0.5f ||
-					 FLT( corner, refAltAxis0 ) > FLT( centerB, refAltAxis0 ) + 0.5f )
-					continue;
-				if ( FLT( corner, refAltAxis1 ) < FLT( centerB, refAltAxis1 ) - 0.5f ||
-					 FLT( corner, refAltAxis1 ) > FLT( centerB, refAltAxis1 ) + 0.5f )
+					 FLT( corner, refAltAxis0 ) >= FLT( centerB, refAltAxis0 ) + 0.5f ||
+					 FLT( corner, refAltAxis1 ) < FLT( centerB, refAltAxis1 ) - 0.5f ||
+					 FLT( corner, refAltAxis1 ) >= FLT( centerB, refAltAxis1 ) + 0.5f )
 					continue;
 
 				float sep = refSignIndex == 0 ? FLT( refFaceCenter, refAxisIndex ) - FLT( corner, refAxisIndex )
@@ -1825,10 +1824,9 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 				b3Vec3 corner = b3Add( incSide, b3MulSV( 0.5f * j, COLUMN( vv.bToAMat, incAltAxis1 ) ) );
 
 				if ( FLT( corner, refAltAxis0 ) < FLT( centerA, refAltAxis0 ) - 0.5f ||
-					 FLT( corner, refAltAxis0 ) > FLT( centerA, refAltAxis0 ) + 0.5f )
-					continue;
-				if ( FLT( corner, refAltAxis1 ) < FLT( centerA, refAltAxis1 ) - 0.5f ||
-					 FLT( corner, refAltAxis1 ) > FLT( centerA, refAltAxis1 ) + 0.5f )
+					 FLT( corner, refAltAxis0 ) >= FLT( centerA, refAltAxis0 ) + 0.5f ||
+					 FLT( corner, refAltAxis1 ) < FLT( centerA, refAltAxis1 ) - 0.5f ||
+					 FLT( corner, refAltAxis1 ) >= FLT( centerA, refAltAxis1 ) + 0.5f )
 					continue;
 
 				float sep = refSignIndex == 0 ? FLT( refFaceCenter, refAxisIndex ) - FLT( corner, refAxisIndex )
