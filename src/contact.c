@@ -230,7 +230,7 @@ void b3CreateContact( b3World* world, b3Shape* shapeA, b3Shape* shapeB, int chil
 	}
 	else if ( shapeA->type == b3_voxelShape )
 	{
-		contact->flags |= b3_simVoxelContact;
+		contact->flags |= shapeB->type == b3_voxelShape ? b3_simVoxVoxContact : b3_simVoxConvContact;
 	}
 
 	// todo impose these restrictions to make life easier
@@ -443,18 +443,36 @@ void b3DestroyContact( b3World* world, b3Contact* contact, bool wakeBodies )
 	{
 		b3Array_Destroy( contact->meshContact.triangleCache );
 	}
-	else if ( contact->flags & b3_simVoxelContact )
+	else if ( contact->flags & b3_simVoxConvContact )
 	{
-		const b3VoxelQueryCache* queryCacheA = &contact->voxelContact.queryCacheA;
-		const b3VoxelQueryCache* queryCacheB = &contact->voxelContact.queryCacheB;
-		b3Free( queryCacheA->vMinX, queryCacheA->capacity * sizeof( float ) );
-		b3Free( queryCacheA->vMinY, queryCacheA->capacity * sizeof( float ) );
-		b3Free( queryCacheA->vMinZ, queryCacheA->capacity * sizeof( float ) );
-		b3Free( queryCacheA->flags, queryCacheA->capacity * sizeof( uint32_t ) );
-		b3Free( queryCacheB->vMinX, queryCacheB->capacity * sizeof( float ) );
-		b3Free( queryCacheB->vMinY, queryCacheB->capacity * sizeof( float ) );
-		b3Free( queryCacheB->vMinZ, queryCacheB->capacity * sizeof( float ) );
-		b3Free( queryCacheB->flags, queryCacheB->capacity * sizeof( uint32_t ) );
+		const b3VoxelQueryCache* queryCache = &contact->voxelContact.convexQueryCache;
+		b3Free( queryCache->vMinX, queryCache->capacity * sizeof( float ) );
+		b3Free( queryCache->vMinY, queryCache->capacity * sizeof( float ) );
+		b3Free( queryCache->vMinZ, queryCache->capacity * sizeof( float ) );
+		b3Free( queryCache->flags, queryCache->capacity * sizeof( uint32_t ) );
+	}
+	else if ( contact->flags & b3_simVoxVoxContact )
+	{
+		const b3VoxelIntersectionCache* intersectionCache = &contact->voxelContact.intersectionCache;
+		const b3VoxelPairCache* caches[] = {
+			&intersectionCache->cornerAFaceBPairs,
+			&intersectionCache->cornerBFaceAPairs,
+			&intersectionCache->edgeEdgePairs,
+			&intersectionCache->remainderPairs
+		};
+
+		for ( int i = 0; i < 4; ++i )
+		{
+			const b3VoxelPairCache* cache = caches[i];
+			b3Free( cache->vMinAX, cache->capacity * sizeof( float ) );
+			b3Free( cache->vMinAY, cache->capacity * sizeof( float ) );
+			b3Free( cache->vMinAZ, cache->capacity * sizeof( float ) );
+			b3Free( cache->vMinBX, cache->capacity * sizeof( float ) );
+			b3Free( cache->vMinBY, cache->capacity * sizeof( float ) );
+			b3Free( cache->vMinBZ, cache->capacity * sizeof( float ) );
+			b3Free( cache->flagsA, cache->capacity * sizeof( uint32_t ) );
+			b3Free( cache->flagsB, cache->capacity * sizeof( uint32_t ) );
+		}
 	}
 
 	// Remove contact from the array that owns it
@@ -467,8 +485,8 @@ void b3DestroyContact( b3World* world, b3Contact* contact, bool wakeBodies )
 	{
 		// contact is an active constraint
 		B3_ASSERT( contact->setIndex == b3_awakeSet );
-		bool meshContact = contact->flags & ( b3_simMeshContact | b3_simVoxelContact );
-		b3RemoveContactFromGraph( world, bodyIdA, bodyIdB, contact->colorIndex, contact->localIndex, meshContact );
+		bool concaveContact = contact->flags & b3_simConcaveContactMask;
+		b3RemoveContactFromGraph( world, bodyIdA, bodyIdB, contact->colorIndex, contact->localIndex, concaveContact );
 	}
 	else
 	{

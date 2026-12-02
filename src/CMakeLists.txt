@@ -105,6 +105,7 @@ set(BOX3D_SOURCE_FILES
 	voxel_manifold.c
 	voxel_manifold.h
 	voxels.c
+	voxels.h
 	weld_joint.c
 	wheel_joint.c
 	wide4.c

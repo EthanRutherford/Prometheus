@@ -1,5 +1,6 @@
 #include "simd.h"
 #include "voxel_manifold.h"
+#include "voxels.h"
 
 static b3Vec3W b3ClampVW( const b3Vec3W v, const b3Vec3W min, const b3Vec3W max )
 {
@@ -58,14 +59,15 @@ void B3_WIDE( collideVoxSphere )( VoxCollideContext* context, b3Transform bToA, 
 	b3AABB queryBounds = computeVoxelBounds( voxelsA.data, b3Sub( center, extent ), b3Add( center, extent ) );
 
 	// refresh the voxel cache
-	refreshVoxCache( context->cacheA, voxelsA.data, queryBounds );
+	refreshVoxCache( context->contact, voxelsA.data, queryBounds );
 
 	// early exit if no voxels are in the query bounds
-	if ( context->cacheA->count == 0 )
+	b3VoxelQueryCache* cache = &context->contact->convexQueryCache;
+	if ( cache->count == 0 )
 		return;
 
 	// create and initialize the wide voxel array for SIMD processing
-	int paddedCount = ( context->cacheA->count + B3_SIMD_WIDTH - 1 ) & ~( B3_SIMD_WIDTH - 1 );
+	int paddedCount = ( cache->count + B3_SIMD_WIDTH - 1 ) & ~( B3_SIMD_WIDTH - 1 );
 	float* accepted = b3Bump( &arena, paddedCount * sizeof( float ) );
 
 	// create wide vectors for intersection parameters
@@ -77,10 +79,10 @@ void B3_WIDE( collideVoxSphere )( VoxCollideContext* context, b3Transform bToA, 
 	// Collide Step 1: filter gathered candidates using neighbor masks.
 	for ( int i = 0; i < paddedCount; i += B3_SIMD_WIDTH )
 	{
-		b3Vec3W minW = b3LoadVW( &context->cacheA->vMinX[i], &context->cacheA->vMinY[i], &context->cacheA->vMinZ[i] );
+		b3Vec3W minW = b3LoadVW( &cache->vMinX[i], &cache->vMinY[i], &cache->vMinZ[i] );
 		b3Vec3W maxW = b3AddVW( minW, oneVW );
 		b3FloatW flagsW;
-		memcpy( &flagsW, &context->cacheA->flags[i], sizeof( b3FloatW ) );
+		memcpy( &flagsW, &cache->flags[i], sizeof( b3FloatW ) );
 
 		// if there is a neighboring voxel which is closer to the sphere center than this voxel, then skip this one.
 		// A neighboring voxel means we are part of an edge/surface, and we ideally only generate one contact point per
@@ -96,13 +98,13 @@ void B3_WIDE( collideVoxSphere )( VoxCollideContext* context, b3Transform bToA, 
 	float* vMinZ = b3Bump( &arena, paddedCount * sizeof( float ) );
 	int acceptedCount = 0;
 
-	for ( int i = 0; i < context->cacheA->count; i++ )
+	for ( int i = 0; i < cache->count; i++ )
 	{
 		if ( accepted[i] != 0 )
 		{
-			vMinX[acceptedCount] = context->cacheA->vMinX[i];
-			vMinY[acceptedCount] = context->cacheA->vMinY[i];
-			vMinZ[acceptedCount] = context->cacheA->vMinZ[i];
+			vMinX[acceptedCount] = cache->vMinX[i];
+			vMinY[acceptedCount] = cache->vMinY[i];
+			vMinZ[acceptedCount] = cache->vMinZ[i];
 			acceptedCount++;
 		}
 	}

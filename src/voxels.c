@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Ethan Rutherford
 // SPDX-License-Identifier: MIT
 
+#include "voxels.h"
+
 #include "bits.h"
 #include "math_internal.h"
 #include "shape.h"
@@ -9,23 +11,7 @@
 #include "box3d/collision.h"
 #include "box3d/constants.h"
 
-#include <stdlib.h>
 #include <string.h>
-
-static uint32_t structSize = sizeof( b3VoxelData );
-static uint32_t nodeSize = sizeof( b3VoxelNode );
-static uint32_t attrSize = sizeof( b3VoxelAttrs );
-
-// This is an artifically high limit on tree height, used for fixed-size arrays in the voxel creation code.
-// Each level of the tree is a 4x4x4 voxel volume, so a tree height of 12 would represent a 4^12 = 16 million voxel wide volume,
-// which is obviously beyond practical limits for a voxel shape. It's oversized so that we have some extra space in the stack to
-// avoid some branching logic in the voxel creation code. Most voxel shapes are likely to be within a tree height of around 5,
-// which is 1024 voxels wide. With Teardown-scale 10cm voxels, that's 102.4 meters across, roughly the size of a football field
-// (either kind). 4^12 would be 1.6 million meters, which is roughly 1000 miles, or nearly 4 times the length of the grand canyon.
-// But I would walk 500 miles, and I would walk 500 more...
-#define B3_MAX_TREE_HEIGHT 12
-
-#define sign( x ) ( ( x > 0 ) - ( x < 0 ) )
 
 /// Voxel coordinate encoding and decoding
 
@@ -49,8 +35,8 @@ static uint32_t attrSize = sizeof( b3VoxelAttrs );
 #if USE_NATIVE_BMI2 == 1
 // These masks interleave the bits of the integer x, y, and z coordinates of a voxel into a single 64-bit integer.
 // The ordering resembles a morton code, but rather than interleaving them zyxzyx, they're interleaved zzyyxx, which
-// orders the children of a node in a more traditional x + 4y + 16z order. This is not only easier to reason about for the
-// average dev, but also allows for some useful bit shifting and masking operations when processing voxels en masse.
+// orders the children of a node in a more traditional x + 4y + 16z order. This is not only easier to reason about for
+// the average dev, but also allows for some useful bit shifting and masking operations when processing voxels en masse.
 #define B3_VOXEL_X_MASK 0x00C30C30C30C30C3ULL
 #define B3_VOXEL_Y_MASK 0x030C30C30C30C30CULL
 #define B3_VOXEL_Z_MASK 0x0C30C30C30C30C30ULL
@@ -136,7 +122,8 @@ void b3DestroyVoxelBitmap( b3VoxelBitmap* bitmap )
 	bitmap->chunkCount = 0;
 }
 
-B3_INLINE void getVoxelChunkAndBit( const b3VoxelBitmap* bm, uint32_t x, uint32_t y, uint32_t z, uint32_t* chunk, uint32_t* bit )
+B3_INLINE void getVoxelChunkAndBit( const b3VoxelBitmap* bm, uint32_t x, uint32_t y, uint32_t z, uint32_t* chunk,
+									uint32_t* bit )
 {
 	uint32_t bitx = (uint32_t)( x - bm->bounds.lowerBound.x );
 	uint32_t bity = (uint32_t)( y - bm->bounds.lowerBound.y );
@@ -206,19 +193,21 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 	// After the nodes, we also need one byte per voxel to store the material index, so the total byte count is
 	// structSize + (nodeCount * nodeSize) + (def->voxelCount * attrSize).
 
-	// Voxel coordinates encode a 64-tree hierarchy, where each 6 bits of the encoded coordinate represents a child node in the
-	// tree. Since the voxel list is sorted, the last voxel in the list will have the largest encoded coordinate. The tree height
-	// required to encompass all the voxels is therefore log base 64 of the largest voxel coordinate, which we can compute with
-	// bit intrinsics by computing the highest set bit (log base 2) and dividing by 6 (log base 64).
+	// Voxel coordinates encode a 64-tree hierarchy, where each 6 bits of the encoded coordinate represents a child node
+	// in the tree. Since the voxel list is sorted, the last voxel in the list will have the largest encoded coordinate.
+	// The tree height required to encompass all the voxels is therefore log base 64 of the largest voxel coordinate,
+	// which we can compute with bit intrinsics by computing the highest set bit (log base 2) and dividing by 6 (log
+	// base 64).
 
-	// Another way to consider this is that the nodes each represent a 4x4x4 voxel volume, so the tree height needed to encompass
-	// the entire volume is log base 4 of the largest axis of the total bounds. The naive way to compute this would be to first
-	// find the largest x, y, and z coordinates, then compute the log base 4 of the largest axis. However, since the bits of the
-	// x, y, and z coordinates are interleaved in the encoded voxel coordinate, we can find the largest axis for any given voxel
-	// by simply finding the highest set bit. Furthermore, since the voxels are sorted in ascending numeric order, the last voxel
-	// in the list will naturally be the one with the highest set bit, and therefore the largest axis. Divide the bit index by
-	// 3, since there are 3 axes, and then divide by 2 to convert from log base 2 to log base 4, and we have the tree height.
-	// This is equivalent to dividing by 6, which is the number of bits per level in the 64-tree hierarchy.
+	// Another way to consider this is that the nodes each represent a 4x4x4 voxel volume, so the tree height needed to
+	// encompass the entire volume is log base 4 of the largest axis of the total bounds. The naive way to compute this
+	// would be to first find the largest x, y, and z coordinates, then compute the log base 4 of the largest axis.
+	// However, since the bits of the x, y, and z coordinates are interleaved in the encoded voxel coordinate, we can
+	// find the largest axis for any given voxel by simply finding the highest set bit. Furthermore, since the voxels
+	// are sorted in ascending numeric order, the last voxel in the list will naturally be the one with the highest set
+	// bit, and therefore the largest axis. Divide the bit index by 3, since there are 3 axes, and then divide by 2 to
+	// convert from log base 2 to log base 4, and we have the tree height. This is equivalent to dividing by 6, which is
+	// the number of bits per level in the 64-tree hierarchy.
 
 	uint32_t treeHeight = msb_64( def->voxels[def->voxelCount - 1].encoded ) / 6;
 
@@ -230,9 +219,12 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 	for ( int i = 0; i < nodeCount; i++ )
 		countByLayer[i] = 1;
 
-	b3VoxelBitmap bitmap = b3CreateVoxelBitmap( (b3AABB){ b3Vec3Of( 0 ), b3Vec3Of( (float)( 4 << ( treeHeight * 2 ) ) ) } );
+	b3VoxelBitmap bitmap =
+		b3CreateVoxelBitmap( (b3AABB){ b3Vec3Of( 0 ), b3Vec3Of( (float)( 4 << ( treeHeight * 2 ) ) ) } );
 	uint64_t lastCode = def->voxels[0].encoded;
-	b3SetVoxelInBitmap( &bitmap, b3DecodeVoxelX( lastCode ), b3DecodeVoxelY( lastCode ), b3DecodeVoxelZ( lastCode ) );
+	b3Uint3 lastPos = { b3DecodeVoxelX( lastCode ), b3DecodeVoxelY( lastCode ), b3DecodeVoxelZ( lastCode ) };
+	b3SetVoxelInBitmap( &bitmap, lastPos.x, lastPos.y, lastPos.z );
+	b3AABB bounds = (b3AABB){ { lastPos.x, lastPos.y, lastPos.z }, { lastPos.x + 1, lastPos.y + 1, lastPos.z + 1 } };
 	for ( int i = 1; i < def->voxelCount; i++ )
 	{
 		uint64_t code = def->voxels[i].encoded;
@@ -243,6 +235,14 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 		int newCount = msb_64( lastCode ^ code ) / 6;
 		nodeCount += newCount;
 		lastCode = code;
+
+		// update bounds
+		uint32_t x = b3DecodeVoxelX( code );
+		uint32_t y = b3DecodeVoxelY( code );
+		uint32_t z = b3DecodeVoxelZ( code );
+		b3Vec3 voxelPos = { (float)x, (float)y, (float)z };
+		bounds.lowerBound = b3Min( bounds.lowerBound, voxelPos );
+		bounds.upperBound = b3Max( bounds.upperBound, b3Add( voxelPos, b3Vec3Of( 1.0f ) ) );
 
 		// mark the voxel in the bitmap, so we can later use it to classify voxels
 		b3SetVoxelInBitmap( &bitmap, b3DecodeVoxelX( code ), b3DecodeVoxelY( code ), b3DecodeVoxelZ( code ) );
@@ -255,11 +255,11 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 	// STAGE 2: allocate the voxel data and fill in the header information.
 	// with the node count computed, we can now compute the total byte count and allocate the voxel data.
 
-	size_t byteCount = b3AlignUp8( structSize );
+	size_t byteCount = b3AlignUp8( sizeof( b3VoxelData ) );
 	size_t nodeOffset = byteCount;
-	byteCount += b3AlignUp8( nodeCount * nodeSize );
+	byteCount += b3AlignUp8( nodeCount * sizeof( b3VoxelNode ) );
 	size_t voxelsOffset = byteCount;
-	byteCount += b3AlignUp8( def->voxelCount * attrSize );
+	byteCount += b3AlignUp8( def->voxelCount * sizeof( b3VoxelAttrs ) );
 
 	b3VoxelData* voxels = b3Alloc( byteCount );
 
@@ -268,7 +268,7 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 
 	voxels->version = B3_VOXEL_VERSION;
 	voxels->byteCount = (uint32_t)byteCount;
-	voxels->bounds = (b3AABB){ b3Vec3Of( INFINITY ), b3Vec3Of( -INFINITY ) };
+	voxels->bounds = bounds;
 	voxels->treeHeight = treeHeight;
 	voxels->nodeOffset = (uint32_t)nodeOffset;
 	voxels->nodeCount = (uint32_t)nodeCount;
@@ -298,7 +298,7 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 
 	uint32_t height = treeHeight;
 	stack[height].node = (b3VoxelNode*)( nodeStart );
-	stack[height].node->childrenOffset = treeHeight == 0 ? 0 : 1 * nodeSize;
+	stack[height].node->childrenOffset = treeHeight == 0 ? 0 : 1 * sizeof( b3VoxelNode );
 	for ( int i = 0; i < def->voxelCount; )
 	{
 		// walk down tree until leaf node, creating intermediate nodes along the way.
@@ -317,7 +317,8 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 
 			// push child node onto stack and continue down the tree
 			stack[--height].node = childNode;
-			childNode->childrenOffset = height == 0 ? i * attrSize : stack[height].layerOffset * nodeSize;
+			childNode->childrenOffset =
+				height == 0 ? i * sizeof( b3VoxelAttrs ) : stack[height].layerOffset * sizeof( b3VoxelNode );
 		}
 
 		// at leaf node; add voxels until we reach a voxel with a different parent node
@@ -330,52 +331,52 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 			b3VoxelAttrs* attrs = (b3VoxelAttrs*)( attrStart ) + i;
 			attrs->matIndex = def->voxels[i].matIndex;
 
-			// update bounds
-			b3Vec3 voxelPos = { (float)b3DecodeVoxelX( code ), (float)b3DecodeVoxelY( code ), (float)b3DecodeVoxelZ( code ) };
-			voxels->bounds.lowerBound = b3Min( voxels->bounds.lowerBound, voxelPos );
-			voxels->bounds.upperBound = b3Max( voxels->bounds.upperBound, b3Add( voxelPos, b3Vec3Of( 1.0f ) ) );
+			// classify the voxel based on its neighbors
+			uint32_t x = b3DecodeVoxelX( code );
+			uint32_t y = b3DecodeVoxelY( code );
+			uint32_t z = b3DecodeVoxelZ( code );
+			if ( x < voxels->bounds.upperBound.x - 1 && b3IsVoxelInBitmap( &bitmap, x + 1, y, z ) )
+				attrs->flags |= b3_posXNeighbor;
+			if ( y < voxels->bounds.upperBound.y - 1 && b3IsVoxelInBitmap( &bitmap, x, y + 1, z ) )
+				attrs->flags |= b3_posYNeighbor;
+			if ( z < voxels->bounds.upperBound.z - 1 && b3IsVoxelInBitmap( &bitmap, x, y, z + 1 ) )
+				attrs->flags |= b3_posZNeighbor;
+			if ( x > voxels->bounds.lowerBound.x && b3IsVoxelInBitmap( &bitmap, x - 1, y, z ) )
+				attrs->flags |= b3_negXNeighbor;
+			if ( y > voxels->bounds.lowerBound.y && b3IsVoxelInBitmap( &bitmap, x, y - 1, z ) )
+				attrs->flags |= b3_negYNeighbor;
+			if ( z > voxels->bounds.lowerBound.z && b3IsVoxelInBitmap( &bitmap, x, y, z - 1 ) )
+				attrs->flags |= b3_negZNeighbor;
 
-			// compute the height of the common ancestor between this voxel and the next voxel. if the height is greater than
-			// zero, we jump back up the tree to the common ancestor and continue from there.
+			// precompute the voxel classification based on the neighbor flags.
+			// A corner voxel is a voxel which is not enclosed by neighbors on any axis.
+			// An edge voxel is a voxel which is enclosed by neighbors in exactly one axis.
+			// A face voxel is a voxel which is enclosed by neighbors in exactly two axes.
+			// Voxels enclosed on all sides are occluded and generally ignored during collision.
+			bool isEdgeX = ( attrs->flags & b3_voxXsMask ) == b3_voxXsMask;
+			bool isEdgeY = ( attrs->flags & b3_voxYsMask ) == b3_voxYsMask;
+			bool isEdgeZ = ( attrs->flags & b3_voxZsMask ) == b3_voxZsMask;
+
+			if ( !isEdgeX && !isEdgeY && !isEdgeZ )
+			{
+				attrs->flags |= b3_isCornerVoxel;
+				stack[height].node->corners |= 1ULL << bitIndex;
+			}
+			else if ( isEdgeX + isEdgeY + isEdgeZ == 1 )
+			{
+				attrs->flags |= b3_isEdgeVoxel;
+				stack[height].node->edges |= 1ULL << bitIndex;
+			}
+			else if ( isEdgeX + isEdgeY + isEdgeZ == 2 )
+			{
+				attrs->flags |= b3_isFaceVoxel;
+				stack[height].node->faces |= 1ULL << bitIndex;
+			}
+
+			// compute the height of the common ancestor between this voxel and the next voxel. if the height is greater
+			// than zero, we jump back up the tree to the common ancestor and continue from there.
 			height = ++i < def->voxelCount ? (uint32_t)msb_64( code ^ def->voxels[i].encoded ) / 6 : treeHeight + 1;
 		}
-	}
-
-	// classify the voxels based on their neighbors
-	for ( int i = 0; i < def->voxelCount; i++ )
-	{
-		uint32_t x = b3DecodeVoxelX( def->voxels[i].encoded );
-		uint32_t y = b3DecodeVoxelY( def->voxels[i].encoded );
-		uint32_t z = b3DecodeVoxelZ( def->voxels[i].encoded );
-		b3VoxelAttrs* attrs = (b3VoxelAttrs*)( (uint8_t*)voxels + voxelsOffset ) + i;
-		if ( x < voxels->bounds.upperBound.x - 1 && b3IsVoxelInBitmap( &bitmap, x + 1, y, z ) )
-			attrs->flags |= b3_posXNeighbor;
-		if ( y < voxels->bounds.upperBound.y - 1 && b3IsVoxelInBitmap( &bitmap, x, y + 1, z ) )
-			attrs->flags |= b3_posYNeighbor;
-		if ( z < voxels->bounds.upperBound.z - 1 && b3IsVoxelInBitmap( &bitmap, x, y, z + 1 ) )
-			attrs->flags |= b3_posZNeighbor;
-		if ( x > voxels->bounds.lowerBound.x && b3IsVoxelInBitmap( &bitmap, x - 1, y, z ) )
-			attrs->flags |= b3_negXNeighbor;
-		if ( y > voxels->bounds.lowerBound.y && b3IsVoxelInBitmap( &bitmap, x, y - 1, z ) )
-			attrs->flags |= b3_negYNeighbor;
-		if ( z > voxels->bounds.lowerBound.z && b3IsVoxelInBitmap( &bitmap, x, y, z - 1 ) )
-			attrs->flags |= b3_negZNeighbor;
-
-		// precompute the voxel classification based on the neighbor flags.
-		// A corner voxel is a voxel which is not enclosed by neighbors on any axis.
-		// An edge voxel is a voxel which is enclosed by neighbors in exactly one axis.
-		// A face voxel is a voxel which is enclosed by neighbors in exactly two axes.
-		// Voxels enclosed on all sides are occluded and generally ignored during collision.
-		bool isEdgeX = ( attrs->flags & b3_voxXsMask ) == b3_voxXsMask;
-		bool isEdgeY = ( attrs->flags & b3_voxYsMask ) == b3_voxYsMask;
-		bool isEdgeZ = ( attrs->flags & b3_voxZsMask ) == b3_voxZsMask;
-
-		if ( !isEdgeX && !isEdgeY && !isEdgeZ )
-			attrs->flags |= b3_isCornerVoxel;
-		else if ( isEdgeX + isEdgeY + isEdgeZ == 1 )
-			attrs->flags |= b3_isEdgeVoxel;
-		else if ( isEdgeX + isEdgeY + isEdgeZ == 2 )
-			attrs->flags |= b3_isFaceVoxel;
 	}
 
 	voxels->hash = 0;
@@ -515,7 +516,7 @@ static float rayMarchVoxels( b3CastOutput* output, const b3VoxelData* shape, b3V
 		while ( height > 0 && hasChild( nodeStack[height]->occupancy, childBitIndex ) )
 		{
 			uint32_t childIndex = getChildIndex( nodeStack[height]->occupancy, childBitIndex );
-			uint32_t nodeOffset = nodeStack[height]->childrenOffset + childIndex * nodeSize;
+			uint32_t nodeOffset = nodeStack[height]->childrenOffset + childIndex * sizeof( b3VoxelNode );
 			nodeStack[--height] = (b3VoxelNode*)( (uint8_t*)shape + shape->nodeOffset + nodeOffset );
 
 			childBitIndex = getChildBitIndex( pos, height ) ^ mirrorMask;
@@ -524,7 +525,7 @@ static float rayMarchVoxels( b3CastOutput* output, const b3VoxelData* shape, b3V
 		{
 			// get the voxel index
 			uint32_t childIndex = getChildIndex( nodeStack[height]->occupancy, childBitIndex );
-			uint32_t voxelOffset = nodeStack[height]->childrenOffset + childIndex * attrSize;
+			uint32_t voxelOffset = nodeStack[height]->childrenOffset + childIndex * sizeof( b3VoxelAttrs );
 			b3VoxelAttrs* attrs = (b3VoxelAttrs*)( (uint8_t*)shape + shape->voxelOffset + voxelOffset );
 
 			// set final hit properties
@@ -592,7 +593,8 @@ b3CastOutput b3RayCastVoxels( const b3Voxels* shape, const b3RayCastInput* input
 				return output; // no intersection
 
 			uint32_t childIndex = popcount_64( node->occupancy & ( ( 1ULL << bitIndex ) - 1 ) );
-			node = (b3VoxelNode*)( (uint8_t*)shape->data + shape->data->nodeOffset + node->childrenOffset ) + childIndex;
+			node =
+				(b3VoxelNode*)( (uint8_t*)shape->data + shape->data->nodeOffset + node->childrenOffset ) + childIndex;
 		}
 
 		uint32_t bitIndex = code & 0x3F;
@@ -685,7 +687,7 @@ void b3IterateVoxels( const b3VoxelData* voxels, b3VoxelIteratorFcn* fcn, void* 
 
 		if ( height == 0 )
 		{
-			uint32_t index = ( childrenOffset / attrSize ) + childIndex;
+			uint32_t index = ( childrenOffset / sizeof( b3VoxelAttrs ) ) + childIndex;
 			fcn( code, index, context );
 		}
 		else
@@ -697,58 +699,6 @@ void b3IterateVoxels( const b3VoxelData* voxels, b3VoxelIteratorFcn* fcn, void* 
 			stack[height].code = code;
 		}
 	}
-}
-
-typedef struct ui3
-{
-	// 3D unsigned integer vector
-	uint32_t x, y, z;
-} ui3;
-
-static inline uint64_t filterOccupancy( uint64_t occupancy, ui3 node, ui3 lower, ui3 upper, int height )
-{
-	// LUTS for filtering occupancy bits based on the min and max bounds of the query AABB.
-	// The values in the LUTs represent all bits that are valid for the given min and max of that axis.
-	// AND-ing these together results in a mask where only bits that are inside the query bounds are 1.
-	static const uint64_t LUT_X[4][4] = {
-		// max = 0               max = 1               max = 2               max = 3
-		{ 0x1111111111111111ULL, 0x3333333333333333ULL, 0x7777777777777777ULL, 0xFFFFFFFFFFFFFFFFULL }, // min = 0
-		{ 0x0000000000000000ULL, 0x2222222222222222ULL, 0x6666666666666666ULL, 0xEEEEEEEEEEEEEEEEULL }, // min = 1
-		{ 0x0000000000000000ULL, 0x0000000000000000ULL, 0x4444444444444444ULL, 0xCCCCCCCCCCCCCCCCULL }, // min = 2
-		{ 0x0000000000000000ULL, 0x0000000000000000ULL, 0x0000000000000000ULL, 0x8888888888888888ULL }	// min = 3
-	};
-	static const uint64_t LUT_Y[4][4] = {
-		// max = 0               max = 1               max = 2               max = 3
-		{ 0x000F000F000F000FULL, 0x00FF00FF00FF00FFULL, 0x0FFF0FFF0FFF0FFFULL, 0xFFFFFFFFFFFFFFFFULL }, // min = 0
-		{ 0x0000000000000000ULL, 0x00F000F000F000F0ULL, 0x0FF00FF00FF00FF0ULL, 0xFFF0FFF0FFF0FFF0ULL }, // min = 1
-		{ 0x0000000000000000ULL, 0x0000000000000000ULL, 0x0F000F000F000F00ULL, 0xFF00FF00FF00FF00ULL }, // min = 2
-		{ 0x0000000000000000ULL, 0x0000000000000000ULL, 0x0000000000000000ULL, 0xF000F000F000F000ULL }	// min = 3
-	};
-	static const uint64_t LUT_Z[4][4] = {
-		// max = 0               max = 1               max = 2               max = 3
-		{ 0x000000000000FFFFULL, 0x00000000FFFFFFFFULL, 0x0000FFFFFFFFFFFFULL, 0xFFFFFFFFFFFFFFFFULL }, // min = 0
-		{ 0x0000000000000000ULL, 0x00000000FFFF0000ULL, 0x0000FFFFFFFF0000ULL, 0xFFFFFFFFFFFF0000ULL }, // min = 1
-		{ 0x0000000000000000ULL, 0x0000000000000000ULL, 0x0000FFFF00000000ULL, 0xFFFFFFFF00000000ULL }, // min = 2
-		{ 0x0000000000000000ULL, 0x0000000000000000ULL, 0x0000000000000000ULL, 0xFFFF000000000000ULL }	// min = 3
-	};
-
-	// compute the min and max values for the node at this height
-	ui3 nodeMin = { node.x >> ( height * 2 ), node.y >> ( height * 2 ), node.z >> ( height * 2 ) };
-	ui3 nodeMax = { nodeMin.x + 3, nodeMin.y + 3, nodeMin.z + 3 };
-	ui3 localLower = { lower.x >> ( height * 2 ), lower.y >> ( height * 2 ), lower.z >> ( height * 2 ) };
-	ui3 localUpper = { upper.x >> ( height * 2 ), upper.y >> ( height * 2 ), upper.z >> ( height * 2 ) };
-	ui3 localMin = { b3MaxInt( nodeMin.x, localLower.x ) & 0x3, b3MaxInt( nodeMin.y, localLower.y ) & 0x3,
-					 b3MaxInt( nodeMin.z, localLower.z ) & 0x3 };
-	ui3 localMax = { b3MinInt( nodeMax.x, localUpper.x ) & 0x3, b3MinInt( nodeMax.y, localUpper.y ) & 0x3,
-					 b3MinInt( nodeMax.z, localUpper.z ) & 0x3 };
-
-	// index the LUTs by the local min and max values to get the occupancy masks for each axis
-	uint64_t xMask = LUT_X[localMin.x][localMax.x];
-	uint64_t yMask = LUT_Y[localMin.y][localMax.y];
-	uint64_t zMask = LUT_Z[localMin.z][localMax.z];
-
-	// combine the masks and filter the occupancy bits
-	return occupancy & xMask & yMask & zMask;
 }
 
 void b3QueryVoxels( const b3VoxelData* voxels, b3AABB query, b3VoxelIteratorFcn* fcn, void* context )
@@ -766,20 +716,19 @@ void b3QueryVoxels( const b3VoxelData* voxels, b3AABB query, b3VoxelIteratorFcn*
 	// optimized traditional BVH query using successive AABB intersection tests.
 
 	// define the bounds in voxel coordinates
-	b3Vec3 lowerBound = b3Max( b3Floor( query.lowerBound ), voxels->bounds.lowerBound );
-	b3Vec3 upperBound = b3Min( b3Ceil( query.upperBound ), voxels->bounds.upperBound );
-	if ( lowerBound.x >= upperBound.x || lowerBound.y >= upperBound.y || lowerBound.z >= upperBound.z )
+	b3AABB q = computeVoxelBounds( voxels, query.lowerBound, query.upperBound );
+	if ( q.lowerBound.x >= q.upperBound.x || q.lowerBound.y >= q.upperBound.y || q.lowerBound.z >= q.upperBound.z )
 		return; // no voxels in the query bounds
 
-	ui3 lower = { (uint32_t)lowerBound.x, (uint32_t)lowerBound.y, (uint32_t)lowerBound.z };
-	ui3 upper = { (uint32_t)upperBound.x - 1, (uint32_t)upperBound.y - 1, (uint32_t)upperBound.z - 1 };
+	b3Uint3 lower = { (uint32_t)q.lowerBound.x, (uint32_t)q.lowerBound.y, (uint32_t)q.lowerBound.z };
+	b3Uint3 upper = { (uint32_t)q.upperBound.x - 1, (uint32_t)q.upperBound.y - 1, (uint32_t)q.upperBound.z - 1 };
 
 	typedef struct StackFrame
 	{
 		const b3VoxelNode* node;
 		uint64_t occupancy;
 		uint64_t code;
-		ui3 pos;
+		b3Uint3 pos;
 	} StackFrame;
 
 	StackFrame stack[B3_MAX_TREE_HEIGHT];
@@ -787,7 +736,7 @@ void b3QueryVoxels( const b3VoxelData* voxels, b3AABB query, b3VoxelIteratorFcn*
 
 	uint8_t* nodeStart = (uint8_t*)voxels + voxels->nodeOffset;
 	uint32_t height = voxels->treeHeight;
-	stack[height].node = (const b3VoxelNode*)( (const uint8_t*)voxels + voxels->nodeOffset );
+	stack[height].node = (const b3VoxelNode*)( nodeStart );
 	stack[height].occupancy = filterOccupancy( stack[height].node->occupancy, stack[height].pos, lower, upper, height );
 	while ( height <= voxels->treeHeight )
 	{
@@ -805,12 +754,12 @@ void b3QueryVoxels( const b3VoxelData* voxels, b3AABB query, b3VoxelIteratorFcn*
 
 		if ( height == 0 )
 		{
-			uint32_t index = ( childrenOffset / attrSize ) + childIndex;
+			uint32_t index = ( childrenOffset / sizeof( b3VoxelAttrs ) ) + childIndex;
 			fcn( code, index, context );
 		}
 		else
 		{
-			ui3 pos = stack[height].pos;
+			b3Uint3 pos = stack[height].pos;
 			pos.x |= ( ( bitIndex >> 0 ) & 0x3 ) << ( height * 2 );
 			pos.y |= ( ( bitIndex >> 2 ) & 0x3 ) << ( height * 2 );
 			pos.z |= ( ( bitIndex >> 4 ) & 0x3 ) << ( height * 2 );

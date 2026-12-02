@@ -69,8 +69,14 @@ enum b3ContactFlags
 	// Enable speculative contact points
 	b3_enableSpeculativePoints = 0x01000000,
 
-	// This is a voxel contact
-	b3_simVoxelContact = 0x02000000,
+	// This is a voxel-to-convex contact
+	b3_simVoxConvContact = 0x02000000,
+
+	// This is a voxel-to-voxel contact
+	b3_simVoxVoxContact = 0x04000000,
+
+	// Mask for all concave contact types
+	b3_simConcaveContactMask = b3_simMeshContact | b3_simVoxConvContact | b3_simVoxVoxContact
 };
 
 // A contact edge is used to connect bodies and contacts together
@@ -103,18 +109,40 @@ typedef struct b3VoxelQueryCache
 	float* vMinZ;
 	uint32_t* flags;
 
-	int edgeOffset;
-	int faceOffset;
 	int capacity;
 	int count;
-
-	b3AABB queryBounds;
 } b3VoxelQueryCache;
+
+typedef struct b3VoxelPairCache
+{
+	float* vMinAX;
+	float* vMinAY;
+	float* vMinAZ;
+	float* vMinBX;
+	float* vMinBY;
+	float* vMinBZ;
+	uint32_t* flagsA;
+	uint32_t* flagsB;
+
+	int capacity;
+	int count;
+} b3VoxelPairCache;
+
+typedef struct b3VoxelIntersectionCache
+{
+	b3VoxelPairCache cornerAFaceBPairs;
+	b3VoxelPairCache cornerBFaceAPairs;
+	b3VoxelPairCache edgeEdgePairs;
+	b3VoxelPairCache remainderPairs;
+} b3VoxelIntersectionCache;
 
 typedef struct b3VoxelContact
 {
-	b3VoxelQueryCache queryCacheA;
-	b3VoxelQueryCache queryCacheB;
+	union {
+		b3VoxelQueryCache convexQueryCache;
+		b3VoxelIntersectionCache intersectionCache;
+	};
+	b3AABB queryBounds;
 } b3VoxelContact;
 
 // Represents the persistent interaction between two shapes
@@ -167,7 +195,7 @@ typedef struct b3Contact
 	// Mixed friction and restitution
 	float friction;
 
-	// Usage determined by b3_simMeshContact/b3_simVoxelContact in simFlags
+	// Usage determined by simFlags
 	union
 	{
 		b3ConvexContact convexContact;

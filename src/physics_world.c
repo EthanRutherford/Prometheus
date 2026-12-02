@@ -505,18 +505,36 @@ void b3DestroyWorld( b3WorldId worldId )
 			{
 				b3Array_Destroy( contact->meshContact.triangleCache );
 			}
-			else if ( contact->flags & b3_simVoxelContact )
+			else if ( contact->flags & b3_simVoxConvContact )
 			{
-				const b3VoxelQueryCache* queryCacheA = &contact->voxelContact.queryCacheA;
-				const b3VoxelQueryCache* queryCacheB = &contact->voxelContact.queryCacheB;
-				b3Free( queryCacheA->vMinX, queryCacheA->capacity * sizeof( float ) );
-				b3Free( queryCacheA->vMinY, queryCacheA->capacity * sizeof( float ) );
-				b3Free( queryCacheA->vMinZ, queryCacheA->capacity * sizeof( float ) );
-				b3Free( queryCacheA->flags, queryCacheA->capacity * sizeof( uint32_t ) );
-				b3Free( queryCacheB->vMinX, queryCacheB->capacity * sizeof( float ) );
-				b3Free( queryCacheB->vMinY, queryCacheB->capacity * sizeof( float ) );
-				b3Free( queryCacheB->vMinZ, queryCacheB->capacity * sizeof( float ) );
-				b3Free( queryCacheB->flags, queryCacheB->capacity * sizeof( uint32_t ) );
+				const b3VoxelQueryCache* queryCache = &contact->voxelContact.convexQueryCache;
+				b3Free( queryCache->vMinX, queryCache->capacity * sizeof( float ) );
+				b3Free( queryCache->vMinY, queryCache->capacity * sizeof( float ) );
+				b3Free( queryCache->vMinZ, queryCache->capacity * sizeof( float ) );
+				b3Free( queryCache->flags, queryCache->capacity * sizeof( uint32_t ) );
+			}
+			else if ( contact->flags & b3_simVoxVoxContact )
+			{
+				const b3VoxelIntersectionCache* intersectionCache = &contact->voxelContact.intersectionCache;
+				const b3VoxelPairCache* caches[] = {
+					&intersectionCache->cornerAFaceBPairs,
+					&intersectionCache->cornerBFaceAPairs,
+					&intersectionCache->edgeEdgePairs,
+					&intersectionCache->remainderPairs
+				};
+
+				for ( int j = 0; j < 4; ++j )
+				{
+					const b3VoxelPairCache* cache = caches[j];
+					b3Free( cache->vMinAX, cache->capacity * sizeof( float ) );
+					b3Free( cache->vMinAY, cache->capacity * sizeof( float ) );
+					b3Free( cache->vMinAZ, cache->capacity * sizeof( float ) );
+					b3Free( cache->vMinBX, cache->capacity * sizeof( float ) );
+					b3Free( cache->vMinBY, cache->capacity * sizeof( float ) );
+					b3Free( cache->vMinBZ, cache->capacity * sizeof( float ) );
+					b3Free( cache->flagsA, cache->capacity * sizeof( uint32_t ) );
+					b3Free( cache->flagsB, cache->capacity * sizeof( uint32_t ) );
+				}
 			}
 		}
 	}
@@ -795,7 +813,7 @@ static void b3CollideTask( int startIndex, int endIndex, int workerIndex, void* 
 		}
 
 		// Update the mesh contact spec
-		if ( touching == true && wasTouching == true && ( contact->flags & ( b3_simMeshContact | b3_simVoxelContact ) ) )
+		if ( touching == true && wasTouching == true && ( contact->flags & b3_simConcaveContactMask ) )
 		{
 			B3_ASSERT( contact->colorIndex != B3_NULL_INDEX );
 			B3_ASSERT( 0 <= contact->colorIndex && contact->colorIndex < B3_GRAPH_COLOR_COUNT );
@@ -1070,8 +1088,8 @@ static void b3EndCollide( b3StepContext* context )
 
 				b3AddNonTouchingContact( world, contact );
 
-				bool isMeshContact = contact->flags & ( b3_simMeshContact | b3_simVoxelContact );
-				b3RemoveContactFromGraph( world, bodyIdA, bodyIdB, colorIndex, localIndex, isMeshContact );
+				bool isConcave = contact->flags & b3_simConcaveContactMask;
+				b3RemoveContactFromGraph( world, bodyIdA, bodyIdB, colorIndex, localIndex, isConcave );
 				contact = NULL;
 			}
 
@@ -4610,7 +4628,7 @@ void b3ValidateContacts( b3World* world )
 			{
 				B3_ASSERT( 0 <= contact->colorIndex && contact->colorIndex < B3_GRAPH_COLOR_COUNT );
 
-				if ( ( contact->flags & ( b3_simMeshContact | b3_simVoxelContact ) ) != 0 ||
+				if ( ( contact->flags & b3_simConcaveContactMask ) != 0 ||
 					 contact->colorIndex == B3_OVERFLOW_INDEX )
 				{
 					b3GraphColor* color = graph->colors + contact->colorIndex;

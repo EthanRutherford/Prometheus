@@ -1,10 +1,7 @@
 #pragma once
 
 #include "contact.h"
-
-#include "box3d/types.h"
-
-#include <stdbool.h>
+#include "voxels.h"
 
 typedef struct CacheRefreshContext
 {
@@ -12,10 +9,24 @@ typedef struct CacheRefreshContext
 	b3VoxelQueryCache* cache;
 } CacheRefreshContext;
 
+typedef struct VoxVoxContext
+{
+	b3VoxelContact* contact;
+	const b3VoxelData* voxelsA;
+	const b3VoxelData* voxelsB;
+	float invScale;
+	float specDist;
+	b3Matrix3 bToAMat;
+	b3Vec3 bToAVec;
+	b3Matrix3 aToBMat;
+	b3Vec3 aToBVec;
+	b3Vec3 extentsAInB[B3_MAX_TREE_HEIGHT];
+	b3Vec3 extentsBInA[B3_MAX_TREE_HEIGHT];
+} VoxVoxContext;
+
 typedef struct VoxCollideContext
 {
-	b3VoxelQueryCache* cacheA;
-	b3VoxelQueryCache* cacheB;
+	b3VoxelContact* contact;
 
 	b3LocalManifoldPoint* pointBuffer;
 	int pointCount;
@@ -34,16 +45,7 @@ typedef struct VoxCollideContext
 	};
 } VoxCollideContext;
 
-// Clip the query bounds to the voxel grid bounds, matching the behavior of b3QueryVoxels.
-// This stabilizes the voxel contact cache when the query bounds shift by less than a voxel size.
-static inline b3AABB computeVoxelBounds( const b3VoxelData* voxels, b3Vec3 lower, b3Vec3 upper )
-{
-	b3Vec3 lowerBound = b3Max( b3Floor( lower ), voxels->bounds.lowerBound );
-	b3Vec3 upperBound = b3Min( b3Ceil( upper ), voxels->bounds.upperBound );
-	return (b3AABB){ lowerBound, upperBound };
-}
-
-bool refreshVoxCache( b3VoxelQueryCache* cache, const b3VoxelData* voxels, b3AABB bounds );
+void refreshVoxCache( b3VoxelContact* contact, const b3VoxelData* voxels, b3AABB bounds );
 
 void collideVoxSphereW4( VoxCollideContext* context, b3Transform bToA, b3Arena arena );
 void collideVoxCapsuleW4( VoxCollideContext* context, b3Transform bToA, b3Arena arena );

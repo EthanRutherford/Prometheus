@@ -14,6 +14,7 @@
 #include "reduce_cluster.h"
 #include "shape.h"
 #include "simd.h"
+#include "voxels.h"
 
 #define CACHE_SOA_PADDING 8
 #define MANIFOLD_BUFFER_CAPACITY 64
@@ -25,17 +26,15 @@
 #define INT( v, i ) ( ( (int*)&( v ) )[i] )
 #define COLUMN( mat, i ) ( ( (b3Vec3*)&( mat ) )[i] )
 
-static const uint32_t negAxisNeighbors[3] = { b3_negXNeighbor, b3_negYNeighbor, b3_negZNeighbor };
-static const uint32_t posAxisNeighbors[3] = { b3_posXNeighbor, b3_posYNeighbor, b3_posZNeighbor };
+static const uint32_t axisNeighbors[3][2] = {
+	{ b3_negXNeighbor, b3_posXNeighbor },
+	{ b3_negYNeighbor, b3_posYNeighbor },
+	{ b3_negZNeighbor, b3_posZNeighbor },
+};
 
 static b3Vec3 transformPointMat( b3Matrix3 mat, b3Vec3 t, b3Vec3 p )
 {
 	return b3Add( b3MulMV( mat, p ), t );
-}
-
-static b3Vec3 invTransformPointMat( b3Matrix3 invMat, b3Vec3 t, b3Vec3 p )
-{
-	return b3MulMV( invMat, b3Sub( p, t ) );
 }
 
 static void cacheRefreshCallback( uint64_t code, uint32_t index, void* context )
@@ -55,11 +54,11 @@ static void cacheRefreshCallback( uint64_t code, uint32_t index, void* context )
 	ctx->cache->count++;
 }
 
-bool refreshVoxCache( b3VoxelQueryCache* cache, const b3VoxelData* voxels, b3AABB bounds )
+void refreshVoxCache( b3VoxelContact* contact, const b3VoxelData* voxels, b3AABB bounds )
 {
 	// if the bounds are inside the cached bounds, we're done
-	if ( b3AABB_Contains( cache->queryBounds, bounds ) )
-		return false;
+	if ( b3AABB_Contains( contact->queryBounds, bounds ) )
+		return;
 
 	// compute maximum possible voxels returned.
 	int maxVoxels =
@@ -68,7 +67,8 @@ bool refreshVoxCache( b3VoxelQueryCache* cache, const b3VoxelData* voxels, b3AAB
 	maxVoxels = ( maxVoxels + CACHE_SOA_PADDING - 1 ) & ~( CACHE_SOA_PADDING - 1 );
 
 	// clear the cache and reserve space for the maximum possible voxels
-	cache->queryBounds = bounds;
+	b3VoxelQueryCache* cache = &contact->convexQueryCache;
+	contact->queryBounds = bounds;
 	cache->count = 0;
 	if ( cache->capacity < maxVoxels )
 	{
@@ -85,7 +85,6 @@ bool refreshVoxCache( b3VoxelQueryCache* cache, const b3VoxelData* voxels, b3AAB
 
 	CacheRefreshContext ctx = { .voxels = voxels, .cache = cache };
 	b3QueryVoxels( voxels, bounds, cacheRefreshCallback, &ctx );
-	return true;
 }
 
 static void collideVoxSphere( VoxCollideContext* context, b3Transform bToA, b3Arena arena )
@@ -140,13 +139,14 @@ static void collideVoxCapsule( VoxCollideContext* context, b3Transform bToA, b3A
 	b3AABB queryBounds = computeVoxelBounds( voxelsA.data, b3Sub( capsuleMin, extent ), b3Add( capsuleMax, extent ) );
 
 	// refresh the voxel cache
-	refreshVoxCache( context->cacheA, voxelsA.data, queryBounds );
+	refreshVoxCache( context->contact, voxelsA.data, queryBounds );
 
-	for ( int i = 0; i < context->cacheA->count; i++ )
+	b3VoxelQueryCache* cache = &context->contact->convexQueryCache;
+	for ( int i = 0; i < cache->count; i++ )
 	{
-		b3Vec3 voxMin = { context->cacheA->vMinX[i], context->cacheA->vMinY[i], context->cacheA->vMinZ[i] };
+		b3Vec3 voxMin = { cache->vMinX[i], cache->vMinY[i], cache->vMinZ[i] };
 		b3Vec3 voxMax = b3Add( voxMin, b3Vec3Of( 1.0f ) );
-		uint32_t flags = context->cacheA->flags[i];
+		uint32_t flags = cache->flags[i];
 
 		// similar to the sphere case, we can skip voxels that are coplanar with nearer voxels
 		// in this case, we're actually using the bounding box of the capsule segment, rather than a
@@ -474,8 +474,7 @@ static inline bool hullFacesVsVoxSAT( b3Vec3 voxCenter, b3Vec3* supportDirs, b3V
 		b3Vec3 supportDir = supportDirs[i];
 		b3Vec3 absDir = b3Abs( supportDir );
 		int supportAxis = absDir.x > absDir.y ? ( absDir.x > absDir.z ? 0 : 2 ) : ( absDir.y > absDir.z ? 1 : 2 );
-		uint32_t supportMask =
-			FLT( supportDir, supportAxis ) >= 0.0f ? posAxisNeighbors[supportAxis] : negAxisNeighbors[supportAxis];
+		uint32_t supportMask = axisNeighbors[supportAxis][FLT( supportDir, supportAxis ) >= 0.0f];
 		if ( ( flags & supportMask ) == 0 && sep > *bestSep )
 		{
 			*bestSep = sep;
@@ -517,10 +516,8 @@ static inline bool voxEdgesVsHullSAT( b3Vec3 voxCenter, uint32_t flags, const b3
 			{
 				// check neighbor flags to see if this is a valid contact edge
 				int mask = 0;
-				mask = mask |
-					   ( FLT( offset, altAxis0 ) >= 0.0f ? posAxisNeighbors[altAxis0] : negAxisNeighbors[altAxis0] );
-				mask = mask |
-					   ( FLT( offset, altAxis1 ) >= 0.0f ? posAxisNeighbors[altAxis1] : negAxisNeighbors[altAxis1] );
+				mask = mask | axisNeighbors[altAxis0][FLT( offset, altAxis0 ) >= 0.0f];
+				mask = mask | axisNeighbors[altAxis1][FLT( offset, altAxis1 ) >= 0.0f];
 				if ( ( flags & mask ) == 0 )
 				{
 					*bestSep = sep;
@@ -565,6 +562,7 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 {
 	b3Matrix3 bToAMat = b3MakeMatrixFromQuat( bToA.q );
 	b3Matrix3 aToBMat = b3Transpose( bToAMat );
+	b3Vec3 aToBVec = b3MulMV( aToBMat, b3Neg( bToA.p ) );
 
 	const b3Voxels voxelsA = context->voxelsA;
 	const b3HullData* hullB = context->hullB;
@@ -573,7 +571,8 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 	float edgeTolerance = B3_LINEAR_SLOP * invScale;
 	b3Vec3 hullCenter = b3MulSV( invScale, transformPointMat( bToAMat, bToA.p, hullB->center ) );
 
-	// compute the query bounds for the voxel grid. This is the AABB of the hull expanded by the speculative distance.
+	// compute the query bounds for the voxel grid. This is the AABB of the hull expanded by the
+	// speculative distance.
 	b3AABB hullAABB = b3ComputeHullAABB( hullB, bToA );
 	hullAABB.lowerBound = b3MulSV( invScale, hullAABB.lowerBound );
 	hullAABB.upperBound = b3MulSV( invScale, hullAABB.upperBound );
@@ -581,10 +580,11 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 	b3AABB queryBounds = computeVoxelBounds( voxelsA.data, inflatedHullAABB.lowerBound, inflatedHullAABB.upperBound );
 
 	// refresh the voxel cache
-	refreshVoxCache( context->cacheA, voxelsA.data, queryBounds );
+	refreshVoxCache( context->contact, voxelsA.data, queryBounds );
 
 	// early exit if no voxels were in the query bounds
-	if ( context->cacheA->count == 0 )
+	b3VoxelQueryCache* cache = &context->contact->convexQueryCache;
+	if ( cache->count == 0 )
 		return;
 
 	// hull points in voxel space
@@ -699,10 +699,10 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 	}
 
 	// perform sat tests for voxels
-	for ( int v = 0; v < context->cacheA->count; v++ )
+	for ( int v = 0; v < cache->count; v++ )
 	{
-		uint32_t flags = context->cacheA->flags[v];
-		b3Vec3 voxMin = { context->cacheA->vMinX[v], context->cacheA->vMinY[v], context->cacheA->vMinZ[v] };
+		uint32_t flags = cache->flags[v];
+		b3Vec3 voxMin = { cache->vMinX[v], cache->vMinY[v], cache->vMinZ[v] };
 		b3Vec3 voxCenter = b3Add( voxMin, b3Vec3Of( 0.5f ) );
 		b3Vec3 cDir = b3Sub( hullCenter, voxCenter );
 
@@ -718,7 +718,7 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 		b3Vec3 voxMax = b3Add( voxMin, b3Vec3Of( 1.0f ) );
 
 		// voxel center in hull space
-		b3Vec3 vcInB = invTransformPointMat( aToBMat, bToA.p, b3MulSV( voxelsA.scale, voxCenter ) );
+		b3Vec3 vcInB = transformPointMat( aToBMat, aToBVec, b3MulSV( voxelsA.scale, voxCenter ) );
 
 		// test voxel face axes against hull, skip voxel if separated
 		float bestSepA = -FLT_MAX;
@@ -842,10 +842,10 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 			int altAxis0 = ( normalAxisA + 1 ) % 3;
 			int altAxis1 = ( normalAxisA + 2 ) % 3;
 
-			bool canClipNegAxis0 = !( flags & negAxisNeighbors[altAxis0] );
-			bool canClipPosAxis0 = !( flags & posAxisNeighbors[altAxis0] );
-			bool canClipNegAxis1 = !( flags & negAxisNeighbors[altAxis1] );
-			bool canClipPosAxis1 = !( flags & posAxisNeighbors[altAxis1] );
+			bool canClipNegAxis0 = !( flags & axisNeighbors[altAxis0][0] );
+			bool canClipPosAxis0 = !( flags & axisNeighbors[altAxis0][1] );
+			bool canClipNegAxis1 = !( flags & axisNeighbors[altAxis1][0] );
+			bool canClipPosAxis1 = !( flags & axisNeighbors[altAxis1][1] );
 
 			// get or set cached incident face index for the voxel face normal direction
 			int cacheKey = ( normalAxisA << 1 ) | ( FLT( bestNormalA, normalAxisA ) < 0 ? 1 : 0 );
@@ -1123,10 +1123,10 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 			int altAxis1 = ( normalAxis + 2 ) % 3;
 
 			bool edgeCanCollide[5] = {
-				!( flags & posAxisNeighbors[altAxis0] ),
-				!( flags & negAxisNeighbors[altAxis1] ),
-				!( flags & negAxisNeighbors[altAxis0] ),
-				!( flags & posAxisNeighbors[altAxis1] ),
+				!( flags & axisNeighbors[altAxis0][1] ),
+				!( flags & axisNeighbors[altAxis1][0] ),
+				!( flags & axisNeighbors[altAxis0][0] ),
+				!( flags & axisNeighbors[altAxis1][1] ),
 				true, // sentinel for edges created during clipping, which are not part of the original face
 			};
 
@@ -1295,12 +1295,626 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 	}
 }
 
-static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena arena )
+typedef struct IntersectNode
 {
-	B3_UNUSED( context );
+	const b3VoxelNode* node;
+	uint32_t height;
+	b3Uint3 pos;
+} IntersectNode;
+
+static void initVoxVoxContext( VoxCollideContext* context, VoxVoxContext* vv, b3Transform bToA )
+{
+	vv->contact = context->contact;
+	vv->voxelsA = context->voxelsA.data;
+	vv->voxelsB = context->voxelsB.data;
+	vv->invScale = 1.0f / context->voxelsA.scale;
+	vv->specDist = B3_SPECULATIVE_DISTANCE * vv->invScale;
+	vv->bToAMat = b3MakeMatrixFromQuat( bToA.q );
+	vv->bToAVec = b3MulSV( vv->invScale, bToA.p );
+	vv->aToBMat = b3Transpose( vv->bToAMat );
+	vv->aToBVec = b3MulMV( vv->aToBMat, b3Neg( vv->bToAVec ) );
+
+	vv->extentsAInB[0] = b3MulMV( b3AbsMatrix3( vv->aToBMat ), b3Vec3Of( 0.5f ) );
+	vv->extentsBInA[0] = b3MulMV( b3AbsMatrix3( vv->bToAMat ), b3Vec3Of( 0.5f ) );
+
+	for ( uint32_t i = 1; i <= context->voxelsA.data->treeHeight + 1; ++i )
+	{
+		vv->extentsAInB[i] = b3MulSV( 4, vv->extentsAInB[i - 1] );
+	}
+
+	for ( uint32_t i = 1; i <= context->voxelsB.data->treeHeight + 1; ++i )
+	{
+		vv->extentsBInA[i] = b3MulSV( 4, vv->extentsBInA[i - 1] );
+	}
+}
+
+static void intersectNodes( VoxVoxContext* context, IntersectNode nodeA, IntersectNode nodeB )
+{
+	if ( nodeA.height == 0 && nodeB.height == 0 )
+	{
+		// A lot of time is spent in this case, the overwhelming majority in fact.
+		// Some thoughts for optimization:
+		// - Precompute bounding boxes in opposing coordinate frames for all nodes/voxels. Avoids performing
+		//   transformations and math per iteration, and avoids redundant computations when multiple recursive calls
+		//   visit the same nodes and voxels. (I've tried this actually, and perhaps unsurprisingly it's far too
+		//   expensive to precompute for *all* voxels. Perhaps if we could instead lazily compute on demand and cache
+		//   the results it would be more effective. Only question is how to manage the cache, and how much branching to
+		//   check the cache would interfere with performance gains.)
+		// - Flatten the recursion into an explicit stack to reduce function call overhead.
+		// - Use fixed size buffers from the arena to avoid dynamic memory allocations and remove capacity checks.
+		//   Might also be good for cache coherency/locality. Caching intersection results doesn't work anyway, so
+		//   there's no benefit to holding onto the results across frames right now.
+		// - Of course, finally, transform multiple voxels simultaneously with SIMD.
+		b3Vec3 centerA = { (float)nodeA.pos.x + 2.0f, (float)nodeA.pos.y + 2.0f, (float)nodeA.pos.z + 2.0f };
+		b3Vec3 centerInB = transformPointMat( context->aToBMat, context->aToBVec, centerA );
+		b3Vec3 extentsInB = context->extentsAInB[1];
+		b3Vec3 minInB = b3Sub( b3Sub( centerInB, extentsInB ), b3Vec3Of( context->specDist ) );
+		b3Vec3 maxInB = b3Add( b3Add( centerInB, extentsInB ), b3Vec3Of( context->specDist ) );
+		b3AABB aabbInB = computeVoxelBounds( context->voxelsB, minInB, maxInB );
+
+		b3Uint3 lowerInB = { (uint32_t)aabbInB.lowerBound.x, (uint32_t)aabbInB.lowerBound.y,
+							 (uint32_t)aabbInB.lowerBound.z };
+		b3Uint3 upperInB = { (uint32_t)aabbInB.upperBound.x - 1, (uint32_t)aabbInB.upperBound.y - 1,
+							 (uint32_t)aabbInB.upperBound.z - 1 };
+		uint64_t occuB = nodeB.node->corners | nodeB.node->edges | nodeB.node->faces;
+		uint64_t occupancyB = filterOccupancy( occuB, nodeB.pos, lowerInB, upperInB, 0 );
+		while ( occupancyB )
+		{
+			uint32_t bitIndexB = countr_zero_64( occupancyB );
+			occupancyB &= ~( 1ULL << bitIndexB );
+
+			uint32_t childrenOffsetB = nodeB.node->childrenOffset;
+			uint32_t childIndexB = popcount_64( nodeB.node->occupancy & ( ( 1ULL << bitIndexB ) - 1 ) );
+
+			uint32_t indexB = ( childrenOffsetB / sizeof( b3VoxelAttrs ) ) + childIndexB;
+			uint32_t flagsB = b3GetVoxelAttrs( context->voxelsB )[indexB].flags;
+
+			b3Vec3 vMinB = {
+				(float)( nodeB.pos.x | ( ( bitIndexB >> 0 ) & 0x3 ) ),
+				(float)( nodeB.pos.y | ( ( bitIndexB >> 2 ) & 0x3 ) ),
+				(float)( nodeB.pos.z | ( ( bitIndexB >> 4 ) & 0x3 ) ),
+			};
+			b3Vec3 centerB = b3Add( vMinB, b3Vec3Of( 0.5f ) );
+			b3Vec3 centerInA = transformPointMat( context->bToAMat, context->bToAVec, centerB );
+			b3Vec3 extentsInA = context->extentsBInA[0];
+			b3Vec3 minInA = b3Sub( b3Sub( centerInA, extentsInA ), b3Vec3Of( context->specDist ) );
+			b3Vec3 maxInA = b3Add( b3Add( centerInA, extentsInA ), b3Vec3Of( context->specDist ) );
+			b3AABB aabbInA = computeVoxelBounds( context->voxelsA, minInA, maxInA );
+
+			b3Uint3 lowerInA = { (uint32_t)aabbInA.lowerBound.x, (uint32_t)aabbInA.lowerBound.y,
+								 (uint32_t)aabbInA.lowerBound.z };
+			b3Uint3 upperInA = { (uint32_t)aabbInA.upperBound.x - 1, (uint32_t)aabbInA.upperBound.y - 1,
+								 (uint32_t)aabbInA.upperBound.z - 1 };
+
+			// use type of voxel B to filter occupancy to only relevant voxel types in A
+			uint64_t occuA = nodeA.node->corners;
+			if ( ( flagsB & b3_voxTypeMask ) != b3_isFaceVoxel )
+				occuA |= nodeA.node->edges;
+			if ( ( flagsB & b3_voxTypeMask ) == b3_isCornerVoxel )
+				occuA |= nodeA.node->faces;
+
+			uint64_t occupancyA = filterOccupancy( occuA, nodeA.pos, lowerInA, upperInA, 0 );
+			while ( occupancyA )
+			{
+				uint32_t bitIndexA = countr_zero_64( occupancyA );
+				occupancyA &= ~( 1ULL << bitIndexA );
+
+				uint32_t childrenOffsetA = nodeA.node->childrenOffset;
+				uint32_t childIndexA = popcount_64( nodeA.node->occupancy & ( ( 1ULL << bitIndexA ) - 1 ) );
+
+				uint32_t indexA = ( childrenOffsetA / sizeof( b3VoxelAttrs ) ) + childIndexA;
+				uint32_t flagsA = b3GetVoxelAttrs( context->voxelsA )[indexA].flags;
+
+				// 0 -> internal voxel, 1 -> corner voxel, 2 -> edge voxel, 3 -> face voxel
+				b3VoxelPairCache* cornerA = &context->contact->intersectionCache.cornerAFaceBPairs;
+				b3VoxelPairCache* cornerB = &context->contact->intersectionCache.cornerBFaceAPairs;
+				b3VoxelPairCache* edge = &context->contact->intersectionCache.edgeEdgePairs;
+				b3VoxelPairCache* remainder = &context->contact->intersectionCache.remainderPairs;
+				b3VoxelPairCache* LUT[4][4] = {
+					{ NULL, NULL, NULL, NULL },
+					{ NULL, remainder, remainder, cornerA },
+					{ NULL, remainder, edge, NULL },
+					{ NULL, cornerB, NULL, NULL },
+				};
+
+				b3VoxelPairCache* cache = LUT[flagsA >> 6][flagsB >> 6];
+				if ( !cache )
+					continue;
+
+				if ( cache->count == cache->capacity )
+				{
+					int oldCapacity = cache->capacity;
+					cache->capacity = cache->capacity ? cache->capacity * 2 : 64;
+
+					float* vMinAX = b3Alloc( cache->capacity * sizeof( float ) );
+					float* vMinAY = b3Alloc( cache->capacity * sizeof( float ) );
+					float* vMinAZ = b3Alloc( cache->capacity * sizeof( float ) );
+					float* vMinBX = b3Alloc( cache->capacity * sizeof( float ) );
+					float* vMinBY = b3Alloc( cache->capacity * sizeof( float ) );
+					float* vMinBZ = b3Alloc( cache->capacity * sizeof( float ) );
+					uint32_t* flagsA = b3Alloc( cache->capacity * sizeof( uint32_t ) );
+					uint32_t* flagsB = b3Alloc( cache->capacity * sizeof( uint32_t ) );
+
+					memcpy( vMinAX, cache->vMinAX, oldCapacity * sizeof( float ) );
+					memcpy( vMinAY, cache->vMinAY, oldCapacity * sizeof( float ) );
+					memcpy( vMinAZ, cache->vMinAZ, oldCapacity * sizeof( float ) );
+					memcpy( vMinBX, cache->vMinBX, oldCapacity * sizeof( float ) );
+					memcpy( vMinBY, cache->vMinBY, oldCapacity * sizeof( float ) );
+					memcpy( vMinBZ, cache->vMinBZ, oldCapacity * sizeof( float ) );
+					memcpy( flagsA, cache->flagsA, oldCapacity * sizeof( uint32_t ) );
+					memcpy( flagsB, cache->flagsB, oldCapacity * sizeof( uint32_t ) );
+
+					b3Free( cache->vMinAX, cache->capacity * sizeof( float ) );
+					b3Free( cache->vMinAY, cache->capacity * sizeof( float ) );
+					b3Free( cache->vMinAZ, cache->capacity * sizeof( float ) );
+					b3Free( cache->vMinBX, cache->capacity * sizeof( float ) );
+					b3Free( cache->vMinBY, cache->capacity * sizeof( float ) );
+					b3Free( cache->vMinBZ, cache->capacity * sizeof( float ) );
+					b3Free( cache->flagsA, cache->capacity * sizeof( uint32_t ) );
+					b3Free( cache->flagsB, cache->capacity * sizeof( uint32_t ) );
+
+					cache->vMinAX = vMinAX;
+					cache->vMinAY = vMinAY;
+					cache->vMinAZ = vMinAZ;
+					cache->vMinBX = vMinBX;
+					cache->vMinBY = vMinBY;
+					cache->vMinBZ = vMinBZ;
+					cache->flagsA = flagsA;
+					cache->flagsB = flagsB;
+				}
+
+				cache->vMinAX[cache->count] = (float)( nodeA.pos.x | ( ( bitIndexA >> 0 ) & 0x3 ) );
+				cache->vMinAY[cache->count] = (float)( nodeA.pos.y | ( ( bitIndexA >> 2 ) & 0x3 ) );
+				cache->vMinAZ[cache->count] = (float)( nodeA.pos.z | ( ( bitIndexA >> 4 ) & 0x3 ) );
+				cache->vMinBX[cache->count] = vMinB.x;
+				cache->vMinBY[cache->count] = vMinB.y;
+				cache->vMinBZ[cache->count] = vMinB.z;
+				cache->flagsA[cache->count] = flagsA;
+				cache->flagsB[cache->count] = flagsB;
+				cache->count++;
+			}
+		}
+	}
+	else if ( nodeA.height >= nodeB.height )
+	{
+		// compute the bounding box of node B in space A
+		float nodeHalfWidth = (float)( 1 << ( ( nodeB.height + 1 ) * 2 - 1 ) );
+		b3Vec3 center = { nodeB.pos.x + nodeHalfWidth, nodeB.pos.y + nodeHalfWidth, nodeB.pos.z + nodeHalfWidth };
+		b3Vec3 centerInA = transformPointMat( context->bToAMat, context->bToAVec, center );
+		b3Vec3 extentsInA = context->extentsBInA[nodeB.height + 1];
+		b3Vec3 minInA = b3Sub( b3Sub( centerInA, extentsInA ), b3Vec3Of( context->specDist ) );
+		b3Vec3 maxInA = b3Add( b3Add( centerInA, extentsInA ), b3Vec3Of( context->specDist ) );
+		b3AABB aabbInA = computeVoxelBounds( context->voxelsA, minInA, maxInA );
+		if ( aabbInA.lowerBound.x >= aabbInA.upperBound.x || aabbInA.lowerBound.y >= aabbInA.upperBound.y ||
+			 aabbInA.lowerBound.z >= aabbInA.upperBound.z )
+			return;
+
+		// filter the occupancy of nodeA and recurse into children
+		b3Uint3 lower = { (uint32_t)aabbInA.lowerBound.x, (uint32_t)aabbInA.lowerBound.y,
+						  (uint32_t)aabbInA.lowerBound.z };
+		b3Uint3 upper = { (uint32_t)aabbInA.upperBound.x - 1, (uint32_t)aabbInA.upperBound.y - 1,
+						  (uint32_t)aabbInA.upperBound.z - 1 };
+		uint64_t filteredOccupancy = filterOccupancy( nodeA.node->occupancy, nodeA.pos, lower, upper, nodeA.height );
+		while ( filteredOccupancy )
+		{
+			uint32_t bitIndex = countr_zero_64( filteredOccupancy );
+			filteredOccupancy &= ~( 1ULL << bitIndex );
+
+			uint32_t childrenOffset = nodeA.node->childrenOffset;
+			uint32_t childIndex = popcount_64( nodeA.node->occupancy & ( ( 1ULL << bitIndex ) - 1 ) );
+
+			b3Uint3 pos = nodeA.pos;
+			pos.x |= ( ( bitIndex >> 0 ) & 0x3 ) << ( nodeA.height * 2 );
+			pos.y |= ( ( bitIndex >> 2 ) & 0x3 ) << ( nodeA.height * 2 );
+			pos.z |= ( ( bitIndex >> 4 ) & 0x3 ) << ( nodeA.height * 2 );
+
+			IntersectNode childNodeA = {
+				.node = (const b3VoxelNode*)( (uint8_t*)context->voxelsA + context->voxelsA->nodeOffset +
+											  childrenOffset + childIndex * sizeof( b3VoxelNode ) ),
+				.height = nodeA.height - 1,
+				.pos = pos,
+			};
+
+			intersectNodes( context, childNodeA, nodeB );
+		}
+	}
+	else
+	{
+		// compute the bounding box of node A in space B
+		float nodeHalfWidth = (float)( 1 << ( ( nodeA.height + 1 ) * 2 - 1 ) );
+		b3Vec3 center = { nodeA.pos.x + nodeHalfWidth, nodeA.pos.y + nodeHalfWidth, nodeA.pos.z + nodeHalfWidth };
+		b3Vec3 centerInB = transformPointMat( context->aToBMat, context->aToBVec, center );
+		b3Vec3 extentsInB = context->extentsAInB[nodeA.height + 1];
+		b3Vec3 minInB = b3Sub( b3Sub( centerInB, extentsInB ), b3Vec3Of( context->specDist ) );
+		b3Vec3 maxInB = b3Add( b3Add( centerInB, extentsInB ), b3Vec3Of( context->specDist ) );
+		b3AABB aabbInB = computeVoxelBounds( context->voxelsB, minInB, maxInB );
+		if ( aabbInB.lowerBound.x >= aabbInB.upperBound.x || aabbInB.lowerBound.y >= aabbInB.upperBound.y ||
+			 aabbInB.lowerBound.z >= aabbInB.upperBound.z )
+			return;
+
+		// filter the occupancy of nodeB and recurse into children
+		b3Uint3 lower = { (uint32_t)aabbInB.lowerBound.x, (uint32_t)aabbInB.lowerBound.y,
+						  (uint32_t)aabbInB.lowerBound.z };
+		b3Uint3 upper = { (uint32_t)aabbInB.upperBound.x - 1, (uint32_t)aabbInB.upperBound.y - 1,
+						  (uint32_t)aabbInB.upperBound.z - 1 };
+		uint64_t filteredOccupancy = filterOccupancy( nodeB.node->occupancy, nodeB.pos, lower, upper, nodeB.height );
+		while ( filteredOccupancy )
+		{
+			uint32_t bitIndex = countr_zero_64( filteredOccupancy );
+			filteredOccupancy &= ~( 1ULL << bitIndex );
+
+			uint32_t childrenOffset = nodeB.node->childrenOffset;
+			uint32_t childIndex = popcount_64( nodeB.node->occupancy & ( ( 1ULL << bitIndex ) - 1 ) );
+
+			b3Uint3 pos = nodeB.pos;
+			pos.x |= ( ( bitIndex >> 0 ) & 0x3 ) << ( nodeB.height * 2 );
+			pos.y |= ( ( bitIndex >> 2 ) & 0x3 ) << ( nodeB.height * 2 );
+			pos.z |= ( ( bitIndex >> 4 ) & 0x3 ) << ( nodeB.height * 2 );
+
+			IntersectNode childNodeB = {
+				.node = (const b3VoxelNode*)( (uint8_t*)context->voxelsB + context->voxelsB->nodeOffset +
+											  childrenOffset + childIndex * sizeof( b3VoxelNode ) ),
+				.height = nodeB.height - 1,
+				.pos = pos,
+			};
+
+			intersectNodes( context, nodeA, childNodeB );
+		}
+	}
+}
+
+static void refreshIntersectionCache( VoxCollideContext* context, VoxVoxContext* vv, b3Transform bToA )
+{
 	B3_UNUSED( bToA );
+	// this caching isn't actually safe. I'll need to figure some other way to cache data..
+	// b3AABB aabb = b3ComputeVoxelAABB( &context->voxelsB, bToA );
+	// aabb.lowerBound = b3MulSV( vv->invScale, aabb.lowerBound );
+	// aabb.upperBound = b3MulSV( vv->invScale, aabb.upperBound );
+	// aabb = b3AABB_Inflate( aabb, vv->specDist );
+	// b3AABB bounds = computeVoxelBounds( context->voxelsA.data, aabb.lowerBound, aabb.upperBound );
+	// if ( b3AABB_Contains( context->contact->queryBounds, bounds ) )
+	// 	return;
+
+	context->contact->intersectionCache.cornerAFaceBPairs.count = 0;
+	context->contact->intersectionCache.cornerBFaceAPairs.count = 0;
+	context->contact->intersectionCache.edgeEdgePairs.count = 0;
+	context->contact->intersectionCache.remainderPairs.count = 0;
+	// context->contact->queryBounds = bounds;
+
+	const b3VoxelNode* rootNodeA = (const b3VoxelNode*)( (uint8_t*)vv->voxelsA + vv->voxelsA->nodeOffset );
+	const b3VoxelNode* rootNodeB = (const b3VoxelNode*)( (uint8_t*)vv->voxelsB + vv->voxelsB->nodeOffset );
+	IntersectNode rootA = { rootNodeA, vv->voxelsA->treeHeight, { 0, 0, 0 } };
+	IntersectNode rootB = { rootNodeB, vv->voxelsB->treeHeight, { 0, 0, 0 } };
+	intersectNodes( vv, rootA, rootB );
+}
+
+static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena arena, float* isectMs, float* collMs )
+{
+	// While supporting voxel collisions between shapes of varying scales is an interesting
+	// possibility, I feel that in practice varying voxel scales within the same game is unlikely to
+	// be useful. There are useful assumptions we can make if we know the voxels are the same size,
+	// so there's not much use in paying the extra complexity and performance cost of handling
+	// varying voxel scales if we don't need to.
+	B3_ASSERT( context->voxelsA.scale == context->voxelsB.scale );
 	B3_UNUSED( arena );
-	b3Log( "collideVoxVox not implemented\n" );
+
+	uint64_t ticks = b3GetTicks();
+
+	VoxVoxContext vv;
+	initVoxVoxContext( context, &vv, bToA );
+	refreshIntersectionCache( context, &vv, bToA );
+
+	// profiling shows isect is the most expensive part of vox-vox, by a factor of 10.
+	// This is the most important thing to optimize or find a way to reuse work from frame to frame.
+	*isectMs = b3GetMilliseconds( ticks );
+
+	// precompute SAT data for voxels
+
+	// support directions for B's faces in A space, per face of B
+	b3Vec3 supportDirsBInA[3][2];
+	// offset of support vertex of A in B space, per face of B
+	b3Vec3 supportOffsetsAInB[3][2];
+	// support directions for A's faces in B space, per face of A
+	b3Vec3 supportDirsAInB[3][2];
+	// offset of support vertex of B in A space, per face of A
+	b3Vec3 supportOffsetsBInA[3][2];
+
+	float edgeTolerance = B3_LINEAR_SLOP * vv.invScale;
+
+	{ // precompute support points (vertices on A) for B's faces
+		float voxHalfExtent = 0.5f;
+		// -x, +x, -y, +y, -z, +z
+		for ( int i = 0; i < 3; i++ )
+		{
+			for ( int j = 0; j < 2; j++ )
+			{
+				b3Vec3 normal = { 0.0f, 0.0f, 0.0f };
+				FLT( normal, i ) = ( j == 0 ) ? -1.0f : 1.0f;
+
+				supportDirsBInA[i][j] = b3Neg( b3MulMV( vv.bToAMat, normal ) );
+				b3Vec3 corner = { copysignf( voxHalfExtent, supportDirsBInA[i][j].x ),
+								  copysignf( voxHalfExtent, supportDirsBInA[i][j].y ),
+								  copysignf( voxHalfExtent, supportDirsBInA[i][j].z ) };
+				supportOffsetsAInB[i][j] = b3MulMV( vv.aToBMat, corner );
+			}
+		}
+	}
+	{ // precompute support points (vertices on B) for A's faces
+		float voxHalfExtent = 0.5f;
+		// -x, +x, -y, +y, -z, +z
+		for ( int i = 0; i < 3; i++ )
+		{
+			for ( int j = 0; j < 2; j++ )
+			{
+				b3Vec3 normal = { 0.0f, 0.0f, 0.0f };
+				FLT( normal, i ) = ( j == 0 ) ? -1.0f : 1.0f;
+
+				supportDirsAInB[i][j] = b3Neg( b3MulMV( vv.aToBMat, normal ) );
+				b3Vec3 corner = { copysignf( voxHalfExtent, supportDirsAInB[i][j].x ),
+								  copysignf( voxHalfExtent, supportDirsAInB[i][j].y ),
+								  copysignf( voxHalfExtent, supportDirsAInB[i][j].z ) };
+				supportOffsetsBInA[i][j] = b3MulMV( vv.bToAMat, corner );
+			}
+		}
+	}
+	{ // precompute edge/edge axes
+	}
+
+	b3VoxelPairCache* cornerAPairs = &context->contact->intersectionCache.cornerAFaceBPairs;
+	b3VoxelPairCache* cornerBPairs = &context->contact->intersectionCache.cornerBFaceAPairs;
+	b3VoxelPairCache* edgeEdgePairs = &context->contact->intersectionCache.edgeEdgePairs;
+	b3VoxelPairCache* remainderPairs = &context->contact->intersectionCache.remainderPairs;
+
+	for ( int i = 0; i < cornerAPairs->count; i++ )
+	{
+		b3Vec3 centerA = { cornerAPairs->vMinAX[i] + 0.5f, cornerAPairs->vMinAY[i] + 0.5f,
+						   cornerAPairs->vMinAZ[i] + 0.5f };
+		b3Vec3 centerB = { cornerAPairs->vMinBX[i] + 0.5f, cornerAPairs->vMinBY[i] + 0.5f,
+						   cornerAPairs->vMinBZ[i] + 0.5f };
+		centerA = transformPointMat( vv.aToBMat, vv.aToBVec, centerA );
+		uint32_t flagsA = cornerAPairs->flagsA[i];
+		uint32_t flagsB = cornerAPairs->flagsB[i];
+
+		// determine the reference face on B using the flags and centers
+		static uint32_t axisMasks[] = { b3_voxXsMask, b3_voxYsMask, b3_voxZsMask };
+		b3Vec3 d = b3Sub( centerA, centerB );
+
+		int refAxisIndex = ( flagsB & b3_voxXsMask ) != b3_voxXsMask   ? 0
+						   : ( flagsB & b3_voxYsMask ) != b3_voxYsMask ? 1
+																	   : 2;
+
+		uint32_t axisMask = axisMasks[refAxisIndex];
+		int refSignIndex = ( flagsB & axisMask ) == 0 ? FLT( d, refAxisIndex ) > 0.0f : ( flagsB & axisMask ) > 4;
+
+		b3Vec3 supportDir = supportDirsBInA[refAxisIndex][refSignIndex];
+		b3Vec3 absDir = b3Abs( supportDir );
+
+		int incAxisIndex = ( absDir.x > absDir.y ) ? ( absDir.x > absDir.z ? 0 : 2 ) : ( absDir.y > absDir.z ? 1 : 2 );
+		int incSignIndex = FLT( supportDir, incAxisIndex ) < 0.0f ? 0 : 1;
+
+		if ( ( flagsA & axisNeighbors[incAxisIndex][incSignIndex] ) != 0 )
+			continue;
+
+		b3Vec3 normal = { 0 };
+		FLT( normal, refAxisIndex ) = ( refSignIndex == 0 ) ? -1.0f : 1.0f;
+
+		// prepare the local manifold
+		b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount;
+		m->normal = b3Neg( b3MulMV( vv.bToAMat, normal ) );
+		m->points = context->pointBuffer + context->pointCount;
+		m->pointCount = 0;
+
+		int refAltAxis0 = ( refAxisIndex + 1 ) % 3;
+		int refAltAxis1 = ( refAxisIndex + 2 ) % 3;
+		int incAltAxis0 = ( incAxisIndex + 1 ) % 3;
+		int incAltAxis1 = ( incAxisIndex + 2 ) % 3;
+		b3Vec3 refFaceCenter = b3Add( centerB, b3MulSV( 0.5f, normal ) );
+		b3Vec3 incFaceCenter =
+			b3Add( centerA, b3MulSV( ( incSignIndex == 0 ? -0.5f : 0.5f ), COLUMN( vv.aToBMat, incAxisIndex ) ) );
+
+		for ( int i = -1; i <= 1; i += 2 )
+		{
+			if ( ( flagsA & axisNeighbors[incAltAxis0][i == -1 ? 0 : 1] ) != 0 )
+				continue;
+
+			b3Vec3 incSide = b3Add( incFaceCenter, b3MulSV( 0.5f * i, COLUMN( vv.aToBMat, incAltAxis0 ) ) );
+			for ( int j = -1; j <= 1; j += 2 )
+			{
+				if ( ( flagsA & axisNeighbors[incAltAxis1][j == -1 ? 0 : 1] ) != 0 )
+					continue;
+
+				b3Vec3 corner = b3Add( incSide, b3MulSV( 0.5f * j, COLUMN( vv.aToBMat, incAltAxis1 ) ) );
+
+				if ( FLT( corner, refAltAxis0 ) < FLT( centerB, refAltAxis0 ) - 0.5f ||
+					 FLT( corner, refAltAxis0 ) > FLT( centerB, refAltAxis0 ) + 0.5f )
+					continue;
+				if ( FLT( corner, refAltAxis1 ) < FLT( centerB, refAltAxis1 ) - 0.5f ||
+					 FLT( corner, refAltAxis1 ) > FLT( centerB, refAltAxis1 ) + 0.5f )
+					continue;
+
+				float sep = refSignIndex == 0 ? FLT( refFaceCenter, refAxisIndex ) - FLT( corner, refAxisIndex )
+											  : FLT( corner, refAxisIndex ) - FLT( refFaceCenter, refAxisIndex );
+
+				if ( sep > vv.specDist )
+					continue;
+
+				b3Vec3 pt = corner;
+				FLT( pt, refAxisIndex ) = ( FLT( pt, refAxisIndex ) + FLT( refFaceCenter, refAxisIndex ) ) * 0.5f;
+
+				// add the corner as a contact point
+				m->points[m->pointCount].point =
+					b3MulSV( context->voxelsA.scale, transformPointMat( vv.bToAMat, vv.bToAVec, pt ) );
+				m->points[m->pointCount].separation = sep * context->voxelsA.scale;
+				m->pointCount++;
+				context->pointCount++;
+			}
+		}
+
+		if ( m->pointCount > 0 )
+			context->manifoldCount++;
+	}
+
+	for ( int i = 0; i < cornerBPairs->count; i++ )
+	{
+		b3Vec3 centerA = { cornerBPairs->vMinAX[i] + 0.5f, cornerBPairs->vMinAY[i] + 0.5f,
+						   cornerBPairs->vMinAZ[i] + 0.5f };
+		b3Vec3 centerB = { cornerBPairs->vMinBX[i] + 0.5f, cornerBPairs->vMinBY[i] + 0.5f,
+						   cornerBPairs->vMinBZ[i] + 0.5f };
+		centerB = transformPointMat( vv.bToAMat, vv.bToAVec, centerB );
+		uint32_t flagsA = cornerBPairs->flagsA[i];
+		uint32_t flagsB = cornerBPairs->flagsB[i];
+
+		// determine the reference face on A using the flags and centers
+		static uint32_t axisMasks[] = { b3_voxXsMask, b3_voxYsMask, b3_voxZsMask };
+		b3Vec3 d = b3Sub( centerB, centerA );
+
+		// face voxels only have one axis with exposed faces, find which axis is not enclosed
+		int refAxisIndex = ( flagsA & b3_voxXsMask ) != b3_voxXsMask   ? 0
+						   : ( flagsA & b3_voxYsMask ) != b3_voxYsMask ? 1
+																	   : 2;
+
+		// face voxels might have both sides exposed. If so, pick the side pointing towards the other voxel.
+		// If not, pick the side that is exposed according to the flags.
+		uint32_t axisMask = axisMasks[refAxisIndex];
+		int refSignIndex = ( flagsA & axisMask ) == 0 ? FLT( d, refAxisIndex ) > 0.0f : ( flagsA & axisMask ) > 4;
+
+		// get the incident face on B using the reference face
+		b3Vec3 supportDir = supportDirsAInB[refAxisIndex][refSignIndex];
+		b3Vec3 absDir = b3Abs( supportDir );
+
+		// incident axis is the axis with the largest component in supportDir
+		int incAxisIndex = ( absDir.x > absDir.y ) ? ( absDir.x > absDir.z ? 0 : 2 ) : ( absDir.y > absDir.z ? 1 : 2 );
+
+		// incident sign is the sign of the support direction along the incident axis
+		int incSignIndex = FLT( supportDir, incAxisIndex ) < 0.0f ? 0 : 1;
+
+		// skip if the incident face is blocked by a neighboring voxel
+		if ( ( flagsB & axisNeighbors[incAxisIndex][incSignIndex] ) != 0 )
+			continue;
+
+		b3Vec3 normal = { 0 };
+		FLT( normal, refAxisIndex ) = ( refSignIndex == 0 ) ? -1.0f : 1.0f;
+
+		// prepare the local manifold
+		b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount;
+		m->normal = normal;
+		m->points = context->pointBuffer + context->pointCount;
+		m->pointCount = 0;
+
+		// for each corner of the incident face, cull if nonstructural or outside the reference face
+		// create contact points for the remaining valid corners
+		int refAltAxis0 = ( refAxisIndex + 1 ) % 3;
+		int refAltAxis1 = ( refAxisIndex + 2 ) % 3;
+		int incAltAxis0 = ( incAxisIndex + 1 ) % 3;
+		int incAltAxis1 = ( incAxisIndex + 2 ) % 3;
+		b3Vec3 refFaceCenter = b3Add( centerA, b3MulSV( 0.5f, normal ) );
+		b3Vec3 incFaceCenter =
+			b3Add( centerB, b3MulSV( ( incSignIndex == 0 ? -0.5f : 0.5f ), COLUMN( vv.bToAMat, incAxisIndex ) ) );
+
+		for ( int i = -1; i <= 1; i += 2 )
+		{
+			if ( ( flagsB & axisNeighbors[incAltAxis0][i == -1 ? 0 : 1] ) != 0 )
+				continue;
+
+			b3Vec3 incSide = b3Add( incFaceCenter, b3MulSV( 0.5f * i, COLUMN( vv.bToAMat, incAltAxis0 ) ) );
+			for ( int j = -1; j <= 1; j += 2 )
+			{
+				if ( ( flagsB & axisNeighbors[incAltAxis1][j == -1 ? 0 : 1] ) != 0 )
+					continue;
+
+				b3Vec3 corner = b3Add( incSide, b3MulSV( 0.5f * j, COLUMN( vv.bToAMat, incAltAxis1 ) ) );
+
+				if ( FLT( corner, refAltAxis0 ) < FLT( centerA, refAltAxis0 ) - 0.5f ||
+					 FLT( corner, refAltAxis0 ) > FLT( centerA, refAltAxis0 ) + 0.5f )
+					continue;
+				if ( FLT( corner, refAltAxis1 ) < FLT( centerA, refAltAxis1 ) - 0.5f ||
+					 FLT( corner, refAltAxis1 ) > FLT( centerA, refAltAxis1 ) + 0.5f )
+					continue;
+
+				float sep = refSignIndex == 0 ? FLT( refFaceCenter, refAxisIndex ) - FLT( corner, refAxisIndex )
+											  : FLT( corner, refAxisIndex ) - FLT( refFaceCenter, refAxisIndex );
+
+				if ( sep > vv.specDist )
+					continue;
+
+				b3Vec3 pt = corner;
+				FLT( pt, refAxisIndex ) = ( FLT( pt, refAxisIndex ) + FLT( refFaceCenter, refAxisIndex ) ) * 0.5f;
+
+				// add the corner as a contact point
+				m->points[m->pointCount].point = b3MulSV( context->voxelsA.scale, pt );
+				m->points[m->pointCount].separation = sep * context->voxelsA.scale;
+				m->pointCount++;
+				context->pointCount++;
+			}
+		}
+
+		if ( m->pointCount > 0 )
+			context->manifoldCount++;
+	}
+
+	for ( int i = 0; i < edgeEdgePairs->count; i++ )
+	{
+		// TMP: sphere-sphere collision for now
+
+		b3Vec3 centerA = { edgeEdgePairs->vMinAX[i] + 0.5f, edgeEdgePairs->vMinAY[i] + 0.5f,
+						   edgeEdgePairs->vMinAZ[i] + 0.5f };
+		b3Vec3 centerB = { edgeEdgePairs->vMinBX[i] + 0.5f, edgeEdgePairs->vMinBY[i] + 0.5f,
+						   edgeEdgePairs->vMinBZ[i] + 0.5f };
+		centerB = transformPointMat( vv.bToAMat, vv.bToAVec, centerB );
+
+		float combinedRadius = 1.0f;
+		float maxDist = combinedRadius + vv.specDist;
+
+		b3Vec3 diff = b3Sub( centerB, centerA );
+		float distSqr = b3Dot( diff, diff );
+
+		if ( distSqr <= maxDist * maxDist )
+		{
+			b3Vec3 pt = b3Add( centerA, b3MulSV( 0.5f, diff ) );
+			float sep = sqrtf( distSqr ) - combinedRadius;
+
+			b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount++;
+			m->normal = b3MulSV( 1.0f / distSqr, diff );
+			m->points = context->pointBuffer + context->pointCount++;
+
+			m->points[0].point = b3MulSV( context->voxelsA.scale, pt );
+			m->points[0].separation = sep * context->voxelsA.scale;
+			m->pointCount = 1;
+		}
+	}
+
+	for ( int i = 0; i < remainderPairs->count; i++ )
+	{
+		// TMP: sphere-sphere collision for now
+
+		b3Vec3 centerA = { remainderPairs->vMinAX[i] + 0.5f, remainderPairs->vMinAY[i] + 0.5f,
+						   remainderPairs->vMinAZ[i] + 0.5f };
+		b3Vec3 centerB = { remainderPairs->vMinBX[i] + 0.5f, remainderPairs->vMinBY[i] + 0.5f,
+						   remainderPairs->vMinBZ[i] + 0.5f };
+		centerB = transformPointMat( vv.bToAMat, vv.bToAVec, centerB );
+
+		float combinedRadius = 1.0f;
+		float maxDist = combinedRadius + vv.specDist;
+
+		b3Vec3 diff = b3Sub( centerB, centerA );
+		float distSqr = b3Dot( diff, diff );
+
+		if ( distSqr <= maxDist * maxDist )
+		{
+			b3Vec3 pt = b3Add( centerA, b3MulSV( 0.5f, diff ) );
+			float sep = sqrtf( distSqr ) - combinedRadius;
+
+			b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount++;
+			m->normal = b3MulSV( 1.0f / distSqr, diff );
+			m->points = context->pointBuffer + context->pointCount++;
+
+			m->points[0].point = b3MulSV( context->voxelsA.scale, pt );
+			m->points[0].separation = sep * context->voxelsA.scale;
+			m->pointCount = 1;
+		}
+	}
+
+	*collMs = b3GetMilliseconds( ticks );
 }
 
 typedef struct VoxCluster
@@ -1322,9 +1936,10 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 	uint64_t ticks = b3GetTicks();
 
 	VoxCollideContext context = { 0 };
+	float isectMs = 0.0f;
+	float collMs = 0.0f;
 	context.voxelsA = shapeA->voxels;
-	context.cacheA = &contact->voxelContact.queryCacheA;
-	context.cacheB = &contact->voxelContact.queryCacheB;
+	context.contact = &contact->voxelContact;
 	context.pointBuffer = b3Bump( &arena, POINT_BUFFER_CAPACITY * sizeof( b3LocalManifoldPoint ) );
 	context.manifoldBuffer = b3Bump( &arena, MANIFOLD_BUFFER_CAPACITY * sizeof( b3LocalManifold ) );
 
@@ -1349,7 +1964,7 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 	{
 		B3_ASSERT( shapeB->type == b3_voxelShape );
 		context.voxelsB = shapeB->voxels;
-		collideVoxVox( &context, transformBtoA, arena );
+		collideVoxVox( &context, transformBtoA, arena, &isectMs, &collMs );
 	}
 
 	if ( context.pointCount == 0 )
@@ -1417,7 +2032,8 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 			int clusterIndex = clusterMemberships[i];
 			for ( int j = 0; j < manifold->pointCount; ++j )
 			{
-				clusterSeparations[clusterIndex] = b3MinFloat( clusterSeparations[clusterIndex], manifold->points[j].separation );
+				clusterSeparations[clusterIndex] =
+					b3MinFloat( clusterSeparations[clusterIndex], manifold->points[j].separation );
 			}
 		}
 
@@ -1676,10 +2292,9 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 
 				materialIndex = b3ClampInt( materialIndex, 0, shapeA->materialCount - 1 );
 				b3SurfaceMaterial material = materialsA[materialIndex];
-				friction += world->frictionCallback( material.friction, material.userMaterialId, materialB->friction,
-													 materialB->userMaterialId );
-				restitution += world->restitutionCallback( material.restitution, material.userMaterialId,
-	materialB->restitution, materialB->userMaterialId );
+				friction += world->frictionCallback( material.friction, material.userMaterialId,
+	materialB->friction, materialB->userMaterialId ); restitution += world->restitutionCallback(
+	material.restitution, material.userMaterialId, materialB->restitution, materialB->userMaterialId );
 
 				tangentVelocityA = b3Add( tangentVelocityA, material.tangentVelocity );
 
@@ -1730,7 +2345,9 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 	contact->tangentVelocity = b3Sub( tangentVelocityA, tangentVelocityB );
 
 	float ms = b3GetMilliseconds( ticks );
+	b3Log( "Tree intersection took %f ms, obb collide took %f ms", isectMs, collMs - isectMs );
 	b3Log( "voxel collision: collide took %f ms, post-collide took %f ms", collideMs, ms - collideMs );
+	b3Log( "contact count: %d", context.pointCount );
 
 	return true;
 }
