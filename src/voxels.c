@@ -5,6 +5,7 @@
 
 #include "bits.h"
 #include "math_internal.h"
+#include "qsort.h"
 #include "shape.h"
 
 #include "box3d/base.h"
@@ -109,14 +110,14 @@ b3VoxelBitmap b3CreateVoxelBitmap( b3AABB bounds )
 	bitmap.extents = b3Sub( bitmap.bounds.upperBound, bitmap.bounds.lowerBound );
 	bitmap.bitCount = (int)( bitmap.extents.x * bitmap.extents.y * bitmap.extents.z );
 	bitmap.chunkCount = (int)( ( bitmap.bitCount + 63 ) / 64 );
-	bitmap.bits = malloc( bitmap.chunkCount * sizeof( uint64_t ) );
+	bitmap.bits = b3Alloc( bitmap.chunkCount * sizeof( uint64_t ) );
 	memset( bitmap.bits, 0, bitmap.chunkCount * sizeof( uint64_t ) );
 	return bitmap;
 }
 
 void b3DestroyVoxelBitmap( b3VoxelBitmap* bitmap )
 {
-	free( bitmap->bits );
+	b3Free( bitmap->bits, bitmap->chunkCount * sizeof( uint64_t ) );
 	bitmap->bits = NULL;
 	bitmap->bitCount = 0;
 	bitmap->chunkCount = 0;
@@ -175,18 +176,26 @@ B3_INLINE uint32_t getChildBitIndex( b3Vec3 pos, int height )
 
 /// Voxel shape creation and destruction
 
-B3_INLINE int compareVoxels( const void* a, const void* b )
-{
-	const b3VoxelDef* arg1 = (const b3VoxelDef*)a;
-	const b3VoxelDef* arg2 = (const b3VoxelDef*)b;
-	return ( arg1->encoded > arg2->encoded ) - ( arg1->encoded < arg2->encoded );
-}
-
 b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 {
 	// sort the voxel coordinates for efficient BVH construction, if not already sorted
 	if ( !def->isPresorted )
-		qsort( def->voxels, def->voxelCount, sizeof( b3VoxelDef ), compareVoxels );
+	{
+#define LESS( i, j ) ( def->voxels[(int)( i )].encoded < def->voxels[(int)( j )].encoded )
+#define SWAP( i, j )                                                                                                   \
+	do                                                                                                                 \
+	{                                                                                                                  \
+		b3VoxelDef tmp_ = def->voxels[(int)( i )];                                                                     \
+		def->voxels[(int)( i )] = def->voxels[(int)( j )];                                                             \
+		def->voxels[(int)( j )] = tmp_;                                                                                \
+	}                                                                                                                  \
+	while ( 0 )
+
+		QSORT( def->voxelCount, LESS, SWAP );
+
+#undef LESS
+#undef SWAP
+	}
 
 	// STAGE 1: iterate through the voxel list and count the number of bytes required to store the BVH.
 	// The number of nodes is equal to the number of unique parent nodes in the 64-tree hierarchy.
