@@ -62,7 +62,7 @@ void B3_WIDE( collideVoxSphere )( VoxCollideContext* context, b3Transform bToA, 
 	refreshVoxCache( context->contact, voxelsA.data, queryBounds );
 
 	// early exit if no voxels are in the query bounds
-	b3VoxelQueryCache* cache = &context->contact->convexQueryCache;
+	b3VoxelQueryCache* cache = &context->contact->queryCache;
 	if ( cache->count == 0 )
 		return;
 

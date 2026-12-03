@@ -507,7 +507,7 @@ void b3DestroyWorld( b3WorldId worldId )
 			}
 			else if ( contact->flags & b3_simVoxConvContact )
 			{
-				const b3VoxelQueryCache* queryCache = &contact->voxelContact.convexQueryCache;
+				const b3VoxelQueryCache* queryCache = &contact->voxelContact.queryCache;
 				b3Free( queryCache->vMinX, queryCache->capacity * sizeof( float ) );
 				b3Free( queryCache->vMinY, queryCache->capacity * sizeof( float ) );
 				b3Free( queryCache->vMinZ, queryCache->capacity * sizeof( float ) );
@@ -515,26 +515,7 @@ void b3DestroyWorld( b3WorldId worldId )
 			}
 			else if ( contact->flags & b3_simVoxVoxContact )
 			{
-				const b3VoxelIntersectionCache* intersectionCache = &contact->voxelContact.intersectionCache;
-				const b3VoxelPairCache* caches[] = {
-					&intersectionCache->cornerAFaceBPairs,
-					&intersectionCache->cornerBFaceAPairs,
-					&intersectionCache->edgeEdgePairs,
-					&intersectionCache->remainderPairs
-				};
-
-				for ( int j = 0; j < 4; ++j )
-				{
-					const b3VoxelPairCache* cache = caches[j];
-					b3Free( cache->vMinAX, cache->capacity * sizeof( float ) );
-					b3Free( cache->vMinAY, cache->capacity * sizeof( float ) );
-					b3Free( cache->vMinAZ, cache->capacity * sizeof( float ) );
-					b3Free( cache->vMinBX, cache->capacity * sizeof( float ) );
-					b3Free( cache->vMinBY, cache->capacity * sizeof( float ) );
-					b3Free( cache->vMinBZ, cache->capacity * sizeof( float ) );
-					b3Free( cache->flagsA, cache->capacity * sizeof( uint32_t ) );
-					b3Free( cache->flagsB, cache->capacity * sizeof( uint32_t ) );
-				}
+				// Nothing right now
 			}
 		}
 	}

@@ -888,34 +888,15 @@ static void b3SerContacts( b3RecBuffer* buf, b3World* world )
 		}
 		else if ( copy.flags & b3_simVoxConvContact )
 		{
-			copy.voxelContact.convexQueryCache.vMinX = NULL;
-			copy.voxelContact.convexQueryCache.vMinY = NULL;
-			copy.voxelContact.convexQueryCache.vMinZ = NULL;
-			copy.voxelContact.convexQueryCache.flags = NULL;
-			copy.voxelContact.convexQueryCache.count = 0;
-			copy.voxelContact.convexQueryCache.capacity = 0;
+			copy.voxelContact.queryCache.vMinX = NULL;
+			copy.voxelContact.queryCache.vMinY = NULL;
+			copy.voxelContact.queryCache.vMinZ = NULL;
+			copy.voxelContact.queryCache.flags = NULL;
+			copy.voxelContact.queryCache.count = 0;
+			copy.voxelContact.queryCache.capacity = 0;
 		} else if ( copy.flags & b3_simVoxVoxContact )
 		{
-			b3VoxelIntersectionCache* intersectionCache = &copy.voxelContact.intersectionCache;
-			b3VoxelPairCache* caches[] = {
-				&intersectionCache->cornerAFaceBPairs,
-				&intersectionCache->cornerBFaceAPairs,
-				&intersectionCache->edgeEdgePairs,
-				&intersectionCache->remainderPairs
-			};
-			for ( int j = 0; j < 4; ++j )
-			{
-				caches[j]->vMinAX = NULL;
-				caches[j]->vMinAY = NULL;
-				caches[j]->vMinAZ = NULL;
-				caches[j]->vMinBX = NULL;
-				caches[j]->vMinBY = NULL;
-				caches[j]->vMinBZ = NULL;
-				caches[j]->flagsA = NULL;
-				caches[j]->flagsB = NULL;
-				caches[j]->count = 0;
-				caches[j]->capacity = 0;
-			}
+			// nothing now
 		}
 		b3SnapW_Bytes( buf, &copy, sizeof( b3Contact ) );
 
@@ -946,7 +927,7 @@ static void b3SerContacts( b3RecBuffer* buf, b3World* world )
 		}
 		else if ( c->flags & b3_simVoxConvContact )
 		{
-			const b3VoxelQueryCache* queryCache = &c->voxelContact.convexQueryCache;
+			const b3VoxelQueryCache* queryCache = &c->voxelContact.queryCache;
 
 			b3SnapW_I32( buf, queryCache->count );
 			if ( queryCache->count > 0 )
@@ -959,28 +940,7 @@ static void b3SerContacts( b3RecBuffer* buf, b3World* world )
 		}
 		else if ( c->flags & b3_simVoxVoxContact )
 		{
-			const b3VoxelIntersectionCache* intersectionCache = &c->voxelContact.intersectionCache;
-			const b3VoxelPairCache* caches[] = {
-				&intersectionCache->cornerAFaceBPairs,
-				&intersectionCache->cornerBFaceAPairs,
-				&intersectionCache->edgeEdgePairs,
-				&intersectionCache->remainderPairs
-			};
-			for ( int j = 0; j < 4; ++j )
-			{
-				b3SnapW_I32( buf, caches[j]->count );
-				if ( caches[j]->count > 0 )
-				{
-					b3SnapW_Bytes( buf, caches[j]->vMinAX, caches[j]->count * (int)sizeof( float ) );
-					b3SnapW_Bytes( buf, caches[j]->vMinAY, caches[j]->count * (int)sizeof( float ) );
-					b3SnapW_Bytes( buf, caches[j]->vMinAZ, caches[j]->count * (int)sizeof( float ) );
-					b3SnapW_Bytes( buf, caches[j]->vMinBX, caches[j]->count * (int)sizeof( float ) );
-					b3SnapW_Bytes( buf, caches[j]->vMinBY, caches[j]->count * (int)sizeof( float ) );
-					b3SnapW_Bytes( buf, caches[j]->vMinBZ, caches[j]->count * (int)sizeof( float ) );
-					b3SnapW_Bytes( buf, caches[j]->flagsA, caches[j]->count * (int)sizeof( uint32_t ) );
-					b3SnapW_Bytes( buf, caches[j]->flagsB, caches[j]->count * (int)sizeof( uint32_t ) );
-				}
-			}
+			// nothing now
 		}
 	}
 }
@@ -1016,35 +976,16 @@ static void b3DesContacts( b3SnapReader* r, b3World* world )
 		}
 		else if ( dst->flags & b3_simVoxConvContact )
 		{
-			dst->voxelContact.convexQueryCache.vMinX = NULL;
-			dst->voxelContact.convexQueryCache.vMinY = NULL;
-			dst->voxelContact.convexQueryCache.vMinZ = NULL;
-			dst->voxelContact.convexQueryCache.flags = NULL;
-			dst->voxelContact.convexQueryCache.count = 0;
-			dst->voxelContact.convexQueryCache.capacity = 0;
+			dst->voxelContact.queryCache.vMinX = NULL;
+			dst->voxelContact.queryCache.vMinY = NULL;
+			dst->voxelContact.queryCache.vMinZ = NULL;
+			dst->voxelContact.queryCache.flags = NULL;
+			dst->voxelContact.queryCache.count = 0;
+			dst->voxelContact.queryCache.capacity = 0;
 		}
 		else if ( dst->flags & b3_simVoxVoxContact )
 		{
-			b3VoxelIntersectionCache* intersectionCache = &dst->voxelContact.intersectionCache;
-			b3VoxelPairCache* caches[] = {
-				&intersectionCache->cornerAFaceBPairs,
-				&intersectionCache->cornerBFaceAPairs,
-				&intersectionCache->edgeEdgePairs,
-				&intersectionCache->remainderPairs
-			};
-			for ( int j = 0; j < 4; ++j )
-			{
-				caches[j]->vMinAX = NULL;
-				caches[j]->vMinAY = NULL;
-				caches[j]->vMinAZ = NULL;
-				caches[j]->vMinBX = NULL;
-				caches[j]->vMinBY = NULL;
-				caches[j]->vMinBZ = NULL;
-				caches[j]->flagsA = NULL;
-				caches[j]->flagsB = NULL;
-				caches[j]->count = 0;
-				caches[j]->capacity = 0;
-			}
+			// nothing now
 		}
 
 		bool isLive = ( dst->contactId == i );
@@ -1096,7 +1037,7 @@ static void b3DesContacts( b3SnapReader* r, b3World* world )
 			}
 			else if ( dst->flags & b3_simVoxConvContact )
 			{
-				b3VoxelQueryCache* queryCache = &dst->voxelContact.convexQueryCache;
+				b3VoxelQueryCache* queryCache = &dst->voxelContact.queryCache;
 
 				int cacheCount = b3SnapR_I32( r );
 				if ( !r->ok )
@@ -1145,90 +1086,7 @@ static void b3DesContacts( b3SnapReader* r, b3World* world )
 			}
 			else if ( dst->flags & b3_simVoxVoxContact )
 			{
-				b3VoxelIntersectionCache* intersectionCache = &dst->voxelContact.intersectionCache;
-				b3VoxelPairCache* caches[] = {
-					&intersectionCache->cornerAFaceBPairs,
-					&intersectionCache->cornerBFaceAPairs,
-					&intersectionCache->edgeEdgePairs,
-					&intersectionCache->remainderPairs
-				};
-				for ( int j = 0; j < 4; ++j )
-				{
-					int cacheCount = b3SnapR_I32( r );
-					if ( !r->ok )
-					{
-						break;
-					}
-					if ( cacheCount > 0 )
-					{
-						if ( b3SnapCheckCount( r, cacheCount, (int)sizeof( float ), (int)sizeof( float ) ) == false )
-						{
-							r->ok = false;
-							break;
-						}
-						caches[j]->vMinAX = b3Alloc( cacheCount * (int)sizeof( float ) );
-						b3SnapR_Bytes( r, caches[j]->vMinAX, cacheCount * (int)sizeof( float ) );
-
-						if ( b3SnapCheckCount( r, cacheCount, (int)sizeof( float ), (int)sizeof( float ) ) == false )
-						{
-							r->ok = false;
-							break;
-						}
-						caches[j]->vMinAY = b3Alloc( cacheCount * (int)sizeof( float ) );
-						b3SnapR_Bytes( r, caches[j]->vMinAY, cacheCount * (int)sizeof( float ) );
-
-						if ( b3SnapCheckCount( r, cacheCount, (int)sizeof( float ), (int)sizeof( float ) ) == false )
-						{
-							r->ok = false;
-							break;
-						}
-						caches[j]->vMinAZ = b3Alloc( cacheCount * (int)sizeof( float ) );
-						b3SnapR_Bytes( r, caches[j]->vMinAZ, cacheCount * (int)sizeof( float ) );
-
-						if ( b3SnapCheckCount( r, cacheCount, (int)sizeof( float ), (int)sizeof( float ) ) == false )
-						{
-							r->ok = false;
-							break;
-						}
-						caches[j]->vMinBX = b3Alloc( cacheCount * (int)sizeof( float ) );
-						b3SnapR_Bytes( r, caches[j]->vMinBX, cacheCount * (int)sizeof( float ) );
-
-						if ( b3SnapCheckCount( r, cacheCount, (int)sizeof( float ), (int)sizeof( float ) ) == false )
-						{
-							r->ok = false;
-							break;
-						}
-						caches[j]->vMinBY = b3Alloc( cacheCount * (int)sizeof( float ) );
-						b3SnapR_Bytes( r, caches[j]->vMinBY, cacheCount * (int)sizeof( float ) );
-
-						if ( b3SnapCheckCount( r, cacheCount, (int)sizeof( float ), (int)sizeof( float ) ) == false )
-						{
-							r->ok = false;
-							break;
-						}
-						caches[j]->vMinBZ = b3Alloc( cacheCount * (int)sizeof( float ) );
-						b3SnapR_Bytes( r, caches[j]->vMinBZ, cacheCount * (int)sizeof( float ) );
-
-						if ( b3SnapCheckCount( r, cacheCount, (int)sizeof( uint32_t ), (int)sizeof( uint32_t ) ) == false )
-						{
-							r->ok = false;
-							break;
-						}
-						caches[j]->flagsA = b3Alloc( cacheCount * (int)sizeof( uint32_t ) );
-						b3SnapR_Bytes( r, caches[j]->flagsA, cacheCount * (int)sizeof( uint32_t ) );
-
-						if ( b3SnapCheckCount( r, cacheCount, (int)sizeof( uint32_t ), (int)sizeof( uint32_t ) ) == false )
-						{
-							r->ok = false;
-							break;
-						}
-						caches[j]->flagsB = b3Alloc( cacheCount * (int)sizeof( uint32_t ) );
-						b3SnapR_Bytes( r, caches[j]->flagsB, cacheCount * (int)sizeof( uint32_t ) );
-
-						caches[j]->capacity = cacheCount;
-						caches[j]->count = cacheCount;
-					}
-				}
+				// nothing now
 			}
 		}
 	}

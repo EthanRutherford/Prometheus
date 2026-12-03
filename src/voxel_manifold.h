@@ -9,9 +9,21 @@ typedef struct CacheRefreshContext
 	b3VoxelQueryCache* cache;
 } CacheRefreshContext;
 
+typedef struct VoxelPairBuffer
+{
+	float* vMinAX;
+	float* vMinAY;
+	float* vMinAZ;
+	float* vMinBX;
+	float* vMinBY;
+	float* vMinBZ;
+	uint8_t* flagsA;
+	uint8_t* flagsB;
+	int count;
+} VoxelPairBuffer;
+
 typedef struct VoxVoxContext
 {
-	b3VoxelContact* contact;
 	const b3VoxelData* voxelsA;
 	const b3VoxelData* voxelsB;
 	float invScale;
@@ -22,6 +34,10 @@ typedef struct VoxVoxContext
 	b3Vec3 aToBVec;
 	b3Vec3 extentsAInB[B3_MAX_TREE_HEIGHT];
 	b3Vec3 extentsBInA[B3_MAX_TREE_HEIGHT];
+	VoxelPairBuffer cornerAFaceBPairs;
+	VoxelPairBuffer cornerBFaceAPairs;
+	VoxelPairBuffer edgePairs;
+	VoxelPairBuffer fullPairs;
 } VoxVoxContext;
 
 typedef struct VoxCollideContext

@@ -113,35 +113,9 @@ typedef struct b3VoxelQueryCache
 	int count;
 } b3VoxelQueryCache;
 
-typedef struct b3VoxelPairCache
-{
-	float* vMinAX;
-	float* vMinAY;
-	float* vMinAZ;
-	float* vMinBX;
-	float* vMinBY;
-	float* vMinBZ;
-	uint32_t* flagsA;
-	uint32_t* flagsB;
-
-	int capacity;
-	int count;
-} b3VoxelPairCache;
-
-typedef struct b3VoxelIntersectionCache
-{
-	b3VoxelPairCache cornerAFaceBPairs;
-	b3VoxelPairCache cornerBFaceAPairs;
-	b3VoxelPairCache edgeEdgePairs;
-	b3VoxelPairCache remainderPairs;
-} b3VoxelIntersectionCache;
-
 typedef struct b3VoxelContact
 {
-	union {
-		b3VoxelQueryCache convexQueryCache;
-		b3VoxelIntersectionCache intersectionCache;
-	};
+	b3VoxelQueryCache queryCache;
 	b3AABB queryBounds;
 } b3VoxelContact;
 
