@@ -210,7 +210,7 @@ if (MSVC)
 
 	if (CMAKE_C_COMPILER_ID STREQUAL "Clang")
 		# clang-cl: /Wall maps to -Weverything which is far too aggressive
-		target_compile_options(box3d PRIVATE /W4 -Wmissing-prototypes -mbmi2)
+		target_compile_options(box3d PRIVATE /W4 -Wmissing-prototypes -mbmi -mbmi2 -mpopcnt)
 	else()
 		# All Warnings with some disabled
 		# 4820 - padding between members
