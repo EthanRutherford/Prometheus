@@ -267,6 +267,8 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 	size_t byteCount = b3AlignUp8( sizeof( b3VoxelData ) );
 	size_t nodeOffset = byteCount;
 	byteCount += b3AlignUp8( nodeCount * sizeof( b3VoxelNode ) );
+	size_t extOffset = byteCount;
+	byteCount += b3AlignUp8( countByLayer[0] * sizeof( b3VoxelNodeExt ) );
 	size_t voxelsOffset = byteCount;
 	byteCount += b3AlignUp8( def->voxelCount * sizeof( b3VoxelAttrs ) );
 
@@ -281,6 +283,8 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 	voxels->treeHeight = treeHeight;
 	voxels->nodeOffset = (uint32_t)nodeOffset;
 	voxels->nodeCount = (uint32_t)nodeCount;
+	voxels->extOffset = (uint32_t)extOffset;
+	voxels->extCount = (uint32_t)countByLayer[0];
 	voxels->voxelOffset = (uint32_t)voxelsOffset;
 	voxels->voxelCount = (uint32_t)def->voxelCount;
 
@@ -303,7 +307,9 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 		stack[i].layerOffset = stack[i + 1].layerOffset + countByLayer[i];
 
 	uint8_t* nodeStart = (uint8_t*)voxels + nodeOffset;
+	uint8_t* extStart = (uint8_t*)voxels + extOffset;
 	uint8_t* attrStart = (uint8_t*)voxels + voxelsOffset;
+	uint32_t nextExtOffset = 0;
 
 	uint32_t height = treeHeight;
 	stack[height].node = (b3VoxelNode*)( nodeStart );
@@ -330,7 +336,11 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 				height == 0 ? i * sizeof( b3VoxelAttrs ) : stack[height].layerOffset * sizeof( b3VoxelNode );
 		}
 
-		// at leaf node; add voxels until we reach a voxel with a different parent node
+		// at leaf node, set the extended metadata offset for this node.
+		stack[height].node->extOffset = nextExtOffset;
+		nextExtOffset += sizeof( b3VoxelNodeExt );
+
+		// add voxels until we reach a voxel with a different parent node
 		while ( height == 0 )
 		{
 			uint64_t code = def->voxels[i].encoded;
@@ -366,20 +376,21 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 			bool isEdgeY = ( attrs->flags & b3_voxYsMask ) == b3_voxYsMask;
 			bool isEdgeZ = ( attrs->flags & b3_voxZsMask ) == b3_voxZsMask;
 
+			b3VoxelNodeExt* ext = (b3VoxelNodeExt*)( extStart + stack[height].node->extOffset );
 			if ( !isEdgeX && !isEdgeY && !isEdgeZ )
 			{
 				attrs->flags |= b3_isCornerVoxel;
-				stack[height].node->corners |= 1ULL << bitIndex;
+				ext->corners |= 1ULL << bitIndex;
 			}
 			else if ( isEdgeX + isEdgeY + isEdgeZ == 1 )
 			{
 				attrs->flags |= b3_isEdgeVoxel;
-				stack[height].node->edges |= 1ULL << bitIndex;
+				ext->edges |= 1ULL << bitIndex;
 			}
 			else if ( isEdgeX + isEdgeY + isEdgeZ == 2 )
 			{
 				attrs->flags |= b3_isFaceVoxel;
-				stack[height].node->faces |= 1ULL << bitIndex;
+				ext->faces |= 1ULL << bitIndex;
 			}
 
 			// compute the height of the common ancestor between this voxel and the next voxel. if the height is greater

@@ -2947,13 +2947,22 @@ typedef struct b3VoxelNode
 	/// present.
 	uint64_t occupancy;
 
-	uint64_t corners;
-	uint64_t edges;
-	uint64_t faces;
-
-	/// Offset to the first child in the node/material index array.
+	/// Offset to the first child in the node/attrs array.
 	uint32_t childrenOffset;
+	/// Offset into the extended metadata array for this node. Only set on leaf nodes.
+	uint32_t extOffset;
 } b3VoxelNode;
+
+/// Extended metadata for leaf nodes in the voxel tree, classifying the occupying children.
+typedef struct b3VoxelNodeExt
+{
+	/// 64-bit occupancy bitfield for corners. If the bit is set, the child is a corner voxel.
+	uint64_t corners;
+	/// 64-bit occupancy bitfield for edges. If the bit is set, the child is an edge voxel.
+	uint64_t edges;
+	/// 64-bit occupancy bitfield for faces. If the bit is set, the child is a face voxel.
+	uint64_t faces;
+} b3VoxelNodeExt;
 
 /// Voxel classification flags.
 enum b3VoxelFlags
@@ -3008,6 +3017,12 @@ typedef struct b3VoxelData
 
 	/// The number of BVH nodes.
 	uint32_t nodeCount;
+
+	/// Offset of the extended metadata array in bytes from the struct address.
+	uint32_t extOffset;
+
+	/// The number of extended metadata entries.
+	uint32_t extCount;
 
 	/// Offset of the voxel array in bytes from the struct address.
 	uint32_t voxelOffset;

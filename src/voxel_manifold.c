@@ -1389,6 +1389,8 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 	// loop.
 	// - Of course, finally, transform multiple voxels simultaneously with SIMD.
 
+	const b3VoxelNodeExt* extA = (b3VoxelNodeExt*)( (uint8_t*)context->voxelsA + context->voxelsA->extOffset + nodeA.node->extOffset );
+	const b3VoxelNodeExt* extB = (b3VoxelNodeExt*)( (uint8_t*)context->voxelsB + context->voxelsB->extOffset + nodeB.node->extOffset );
 	const b3VoxelAttrs* attrsA = b3GetVoxelAttrs( context->voxelsA );
 	const b3VoxelAttrs* attrsB = b3GetVoxelAttrs( context->voxelsB );
 	uint32_t childrenOffsetA = nodeA.node->childrenOffset;
@@ -1413,7 +1415,7 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 						 (uint32_t)aabbInB.lowerBound.z };
 	b3Uint3 upperInB = { (uint32_t)aabbInB.upperBound.x - 1, (uint32_t)aabbInB.upperBound.y - 1,
 						 (uint32_t)aabbInB.upperBound.z - 1 };
-	uint64_t occuB = nodeB.node->corners | nodeB.node->edges | nodeB.node->faces;
+	uint64_t occuB = extB->corners | extB->edges | extB->faces;
 	uint64_t occupancyB = filterOccupancy( occuB, nodeB.pos, lowerInB, upperInB, 0 );
 	while ( occupancyB )
 	{
@@ -1442,11 +1444,11 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 							 (uint32_t)aabbInA.upperBound.z - 1 };
 
 		// use type of voxel B to filter occupancy to only relevant voxel types in A
-		uint64_t occuA = nodeA.node->corners;
+		uint64_t occuA = extA->corners;
 		if ( ( flagsB & b3_voxTypeMask ) != b3_isFaceVoxel )
-			occuA |= nodeA.node->edges;
+			occuA |= extA->edges;
 		if ( ( flagsB & b3_voxTypeMask ) == b3_isCornerVoxel )
-			occuA |= nodeA.node->faces;
+			occuA |= extA->faces;
 
 		uint64_t occupancyA = filterOccupancy( occuA, nodeA.pos, lowerInA, upperInA, 0 );
 		while ( occupancyA )
