@@ -1385,7 +1385,8 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 	//   the results it would be more effective. Only question is how to manage the cache, and how much branching to
 	//   check the cache would interfere with performance gains.)
 	// - Flatten the recursion into an explicit stack to reduce function call overhead.
-	// - Split the masks so that we know which buffer to use without having to branch/lookup the buffer inside the inner loop.
+	// - Split the masks so that we know which buffer to use without having to branch/lookup the buffer inside the inner
+	// loop.
 	// - Of course, finally, transform multiple voxels simultaneously with SIMD.
 
 	const b3VoxelAttrs* attrsA = b3GetVoxelAttrs( context->voxelsA );
@@ -1904,7 +1905,8 @@ typedef struct VoxCluster
 } VoxCluster;
 
 bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contact, const b3Shape* shapeA,
-							  b3WorldTransform xfA, const b3Shape* shapeB, b3WorldTransform xfB, b3Arena arena )
+							  const b3WorldTransform* transformA, const b3Shape* shapeB,
+							  const b3WorldTransform* transformB, const b3Arena* parentArena )
 {
 	B3_ASSERT( shapeA->type == b3_voxelShape );
 	B3_ASSERT( shapeB->type == b3_voxelShape || shapeB->type == b3_sphereShape || shapeB->type == b3_capsuleShape ||
@@ -1912,6 +1914,12 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 	B3_UNUSED( workerIndex );
 
 	uint64_t ticks = b3GetTicks();
+
+	b3WorldTransform xfA = *transformA;
+	b3WorldTransform xfB = *transformB;
+
+	// Local copy so the allocations are released on return
+	b3Arena arena = *parentArena;
 
 	VoxCollideContext context = { 0 };
 	float isectMs = 0.0f;
@@ -1945,13 +1953,12 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 		collideVoxVox( &context, transformBtoA, arena, &isectMs, &collMs );
 	}
 
-	if ( context.pointCount == 0 )
+	if ( context.manifoldCount == 0 )
 	{
+		// Avoid the call in the common case of no manifold. This path is hot for non-touching contacts.
 		if ( contact->manifoldCount > 0 )
 		{
-			b3FreeManifolds( world, contact->manifolds, contact->manifoldCount );
-			contact->manifolds = NULL;
-			contact->manifoldCount = 0;
+			b3ResizeContactManifolds( world, contact, 0 );
 		}
 
 		return false;
@@ -2130,18 +2137,9 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 		memcpy( oldManifolds, contact->manifolds, oldManifoldCount * sizeof( b3Manifold ) );
 	}
 
-	// Resize manifolds if needed
-	if ( oldManifoldCount != clusterCount )
-	{
-		b3FreeManifolds( world, contact->manifolds, contact->manifoldCount );
-		contact->manifolds = b3AllocateManifolds( world, clusterCount );
-		contact->manifoldCount = (uint16_t)clusterCount;
-	}
-	else
-	{
-		// Mem zero manifolds
-		memset( contact->manifolds, 0, contact->manifoldCount * sizeof( b3Manifold ) );
-	}
+	// Resize and zero manifolds
+	b3ResizeContactManifolds( world, contact, clusterCount );
+	b3Manifold* manifolds = contact->manifolds;
 
 	bool* consumed = NULL;
 	if ( oldManifoldCount > 0 )
@@ -2159,7 +2157,7 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 		int pointCount = cluster->count;
 		B3_ASSERT( 0 < pointCount && pointCount <= B3_MAX_MANIFOLD_POINTS );
 
-		b3Manifold* manifold = contact->manifolds + i;
+		b3Manifold* manifold = manifolds + i;
 		manifold->pointCount = pointCount;
 		manifold->normal = b3MulMV( matrixA, cluster->normal );
 
@@ -2248,7 +2246,7 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 
 		for ( int i = 0; i < clusterCount; i++ )
 		{
-			b3Manifold* manifold = contact->manifolds + i;
+			b3Manifold* manifold = manifolds + i;
 			int pointCount = manifold->pointCount;
 			for ( int j = 0; j < pointCount; j++ )
 			{
