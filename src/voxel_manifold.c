@@ -1374,106 +1374,108 @@ static void initVoxVoxContext( VoxCollideContext* context, VoxVoxContext* vv, b3
 	vv->fullPairs.count = 0;
 }
 
+static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, IntersectNode nodeB )
+{
+	// A lot of time is spent in this case, the overwhelming majority in fact.
+	// Some thoughts for optimization:
+	// - Precompute bounding boxes in opposing coordinate frames for all nodes/voxels. Avoids performing
+	//   transformations and math per iteration, and avoids redundant computations when multiple recursive calls
+	//   visit the same nodes and voxels. (I've tried this actually, and perhaps unsurprisingly it's far too
+	//   expensive to precompute for *all* voxels. Perhaps if we could instead lazily compute on demand and cache
+	//   the results it would be more effective. Only question is how to manage the cache, and how much branching to
+	//   check the cache would interfere with performance gains.)
+	// - Flatten the recursion into an explicit stack to reduce function call overhead.
+	// - Split the masks so that we know which buffer to use without having to branch/lookup the buffer inside the inner loop.
+	// - Of course, finally, transform multiple voxels simultaneously with SIMD.
+
+	const b3VoxelAttrs* attrsA = b3GetVoxelAttrs( context->voxelsA );
+	const b3VoxelAttrs* attrsB = b3GetVoxelAttrs( context->voxelsB );
+	uint32_t childrenOffsetA = nodeA.node->childrenOffset;
+	uint32_t childrenOffsetB = nodeB.node->childrenOffset;
+
+	// 0 -> internal voxel, 1 -> corner voxel, 2 -> edge voxel, 3 -> face voxel
+	VoxelPairBuffer* LUT[4][4] = {
+		{ NULL, NULL, NULL, NULL },
+		{ NULL, &context->fullPairs, &context->fullPairs, &context->cornerAFaceBPairs },
+		{ NULL, &context->fullPairs, &context->edgePairs, NULL },
+		{ NULL, &context->cornerBFaceAPairs, NULL, NULL },
+	};
+
+	b3Vec3 centerA = { (float)nodeA.pos.x + 2.0f, (float)nodeA.pos.y + 2.0f, (float)nodeA.pos.z + 2.0f };
+	b3Vec3 centerInB = transformPointMat( context->aToBMat, context->aToBVec, centerA );
+	b3Vec3 extentsInB = context->extentsAInB[1];
+	b3Vec3 minInB = b3Sub( b3Sub( centerInB, extentsInB ), b3Vec3Of( context->specDist ) );
+	b3Vec3 maxInB = b3Add( b3Add( centerInB, extentsInB ), b3Vec3Of( context->specDist ) );
+	b3AABB aabbInB = computeVoxelBounds( context->voxelsB, minInB, maxInB );
+
+	b3Uint3 lowerInB = { (uint32_t)aabbInB.lowerBound.x, (uint32_t)aabbInB.lowerBound.y,
+						 (uint32_t)aabbInB.lowerBound.z };
+	b3Uint3 upperInB = { (uint32_t)aabbInB.upperBound.x - 1, (uint32_t)aabbInB.upperBound.y - 1,
+						 (uint32_t)aabbInB.upperBound.z - 1 };
+	uint64_t occuB = nodeB.node->corners | nodeB.node->edges | nodeB.node->faces;
+	uint64_t occupancyB = filterOccupancy( occuB, nodeB.pos, lowerInB, upperInB, 0 );
+	while ( occupancyB )
+	{
+		uint32_t bitIndexB = countr_zero_64( occupancyB );
+		occupancyB &= occupancyB - 1;
+
+		uint32_t childIndexB = popcount_64( nodeB.node->occupancy & ( ( 1ULL << bitIndexB ) - 1 ) );
+		uint32_t indexB = ( childrenOffsetB / sizeof( b3VoxelAttrs ) ) + childIndexB;
+		uint8_t flagsB = attrsB[indexB].flags;
+
+		b3Vec3 vMinB = {
+			(float)( nodeB.pos.x | ( ( bitIndexB >> 0 ) & 0x3 ) ),
+			(float)( nodeB.pos.y | ( ( bitIndexB >> 2 ) & 0x3 ) ),
+			(float)( nodeB.pos.z | ( ( bitIndexB >> 4 ) & 0x3 ) ),
+		};
+		b3Vec3 centerB = b3Add( vMinB, b3Vec3Of( 0.5f ) );
+		b3Vec3 centerInA = transformPointMat( context->bToAMat, context->bToAVec, centerB );
+		b3Vec3 extentsInA = context->extentsBInA[0];
+		b3Vec3 minInA = b3Sub( b3Sub( centerInA, extentsInA ), b3Vec3Of( context->specDist ) );
+		b3Vec3 maxInA = b3Add( b3Add( centerInA, extentsInA ), b3Vec3Of( context->specDist ) );
+		b3AABB aabbInA = computeVoxelBounds( context->voxelsA, minInA, maxInA );
+
+		b3Uint3 lowerInA = { (uint32_t)aabbInA.lowerBound.x, (uint32_t)aabbInA.lowerBound.y,
+							 (uint32_t)aabbInA.lowerBound.z };
+		b3Uint3 upperInA = { (uint32_t)aabbInA.upperBound.x - 1, (uint32_t)aabbInA.upperBound.y - 1,
+							 (uint32_t)aabbInA.upperBound.z - 1 };
+
+		// use type of voxel B to filter occupancy to only relevant voxel types in A
+		uint64_t occuA = nodeA.node->corners;
+		if ( ( flagsB & b3_voxTypeMask ) != b3_isFaceVoxel )
+			occuA |= nodeA.node->edges;
+		if ( ( flagsB & b3_voxTypeMask ) == b3_isCornerVoxel )
+			occuA |= nodeA.node->faces;
+
+		uint64_t occupancyA = filterOccupancy( occuA, nodeA.pos, lowerInA, upperInA, 0 );
+		while ( occupancyA )
+		{
+			uint32_t bitIndexA = countr_zero_64( occupancyA );
+			occupancyA &= occupancyA - 1;
+
+			uint32_t childIndexA = popcount_64( nodeA.node->occupancy & ( ( 1ULL << bitIndexA ) - 1 ) );
+			uint32_t indexA = ( childrenOffsetA / sizeof( b3VoxelAttrs ) ) + childIndexA;
+			uint8_t flagsA = attrsA[indexA].flags;
+
+			VoxelPairBuffer* buffer = LUT[flagsA >> 6][flagsB >> 6];
+			buffer->vMinAX[buffer->count] = (float)( nodeA.pos.x | ( ( bitIndexA >> 0 ) & 0x3 ) );
+			buffer->vMinAY[buffer->count] = (float)( nodeA.pos.y | ( ( bitIndexA >> 2 ) & 0x3 ) );
+			buffer->vMinAZ[buffer->count] = (float)( nodeA.pos.z | ( ( bitIndexA >> 4 ) & 0x3 ) );
+			buffer->vMinBX[buffer->count] = vMinB.x;
+			buffer->vMinBY[buffer->count] = vMinB.y;
+			buffer->vMinBZ[buffer->count] = vMinB.z;
+			buffer->flagsA[buffer->count] = flagsA;
+			buffer->flagsB[buffer->count] = flagsB;
+			buffer->count++;
+		}
+	}
+}
+
 static void intersectNodes( VoxVoxContext* context, IntersectNode nodeA, IntersectNode nodeB )
 {
 	if ( nodeA.height == 0 && nodeB.height == 0 )
 	{
-		// A lot of time is spent in this case, the overwhelming majority in fact.
-		// Some thoughts for optimization:
-		// - Precompute bounding boxes in opposing coordinate frames for all nodes/voxels. Avoids performing
-		//   transformations and math per iteration, and avoids redundant computations when multiple recursive calls
-		//   visit the same nodes and voxels. (I've tried this actually, and perhaps unsurprisingly it's far too
-		//   expensive to precompute for *all* voxels. Perhaps if we could instead lazily compute on demand and cache
-		//   the results it would be more effective. Only question is how to manage the cache, and how much branching to
-		//   check the cache would interfere with performance gains.)
-		// - Flatten the recursion into an explicit stack to reduce function call overhead.
-		// - Use fixed size buffers from the arena to avoid dynamic memory allocations and remove capacity checks.
-		//   Might also be good for cache coherency/locality. Caching intersection results doesn't work anyway, so
-		//   there's no benefit to holding onto the results across frames right now.
-		// - Of course, finally, transform multiple voxels simultaneously with SIMD.
-		b3Vec3 centerA = { (float)nodeA.pos.x + 2.0f, (float)nodeA.pos.y + 2.0f, (float)nodeA.pos.z + 2.0f };
-		b3Vec3 centerInB = transformPointMat( context->aToBMat, context->aToBVec, centerA );
-		b3Vec3 extentsInB = context->extentsAInB[1];
-		b3Vec3 minInB = b3Sub( b3Sub( centerInB, extentsInB ), b3Vec3Of( context->specDist ) );
-		b3Vec3 maxInB = b3Add( b3Add( centerInB, extentsInB ), b3Vec3Of( context->specDist ) );
-		b3AABB aabbInB = computeVoxelBounds( context->voxelsB, minInB, maxInB );
-
-		b3Uint3 lowerInB = { (uint32_t)aabbInB.lowerBound.x, (uint32_t)aabbInB.lowerBound.y,
-							 (uint32_t)aabbInB.lowerBound.z };
-		b3Uint3 upperInB = { (uint32_t)aabbInB.upperBound.x - 1, (uint32_t)aabbInB.upperBound.y - 1,
-							 (uint32_t)aabbInB.upperBound.z - 1 };
-		uint64_t occuB = nodeB.node->corners | nodeB.node->edges | nodeB.node->faces;
-		uint64_t occupancyB = filterOccupancy( occuB, nodeB.pos, lowerInB, upperInB, 0 );
-		while ( occupancyB )
-		{
-			uint32_t bitIndexB = countr_zero_64( occupancyB );
-			occupancyB &= ~( 1ULL << bitIndexB );
-
-			uint32_t childrenOffsetB = nodeB.node->childrenOffset;
-			uint32_t childIndexB = popcount_64( nodeB.node->occupancy & ( ( 1ULL << bitIndexB ) - 1 ) );
-
-			uint32_t indexB = ( childrenOffsetB / sizeof( b3VoxelAttrs ) ) + childIndexB;
-			uint8_t flagsB = b3GetVoxelAttrs( context->voxelsB )[indexB].flags;
-
-			b3Vec3 vMinB = {
-				(float)( nodeB.pos.x | ( ( bitIndexB >> 0 ) & 0x3 ) ),
-				(float)( nodeB.pos.y | ( ( bitIndexB >> 2 ) & 0x3 ) ),
-				(float)( nodeB.pos.z | ( ( bitIndexB >> 4 ) & 0x3 ) ),
-			};
-			b3Vec3 centerB = b3Add( vMinB, b3Vec3Of( 0.5f ) );
-			b3Vec3 centerInA = transformPointMat( context->bToAMat, context->bToAVec, centerB );
-			b3Vec3 extentsInA = context->extentsBInA[0];
-			b3Vec3 minInA = b3Sub( b3Sub( centerInA, extentsInA ), b3Vec3Of( context->specDist ) );
-			b3Vec3 maxInA = b3Add( b3Add( centerInA, extentsInA ), b3Vec3Of( context->specDist ) );
-			b3AABB aabbInA = computeVoxelBounds( context->voxelsA, minInA, maxInA );
-
-			b3Uint3 lowerInA = { (uint32_t)aabbInA.lowerBound.x, (uint32_t)aabbInA.lowerBound.y,
-								 (uint32_t)aabbInA.lowerBound.z };
-			b3Uint3 upperInA = { (uint32_t)aabbInA.upperBound.x - 1, (uint32_t)aabbInA.upperBound.y - 1,
-								 (uint32_t)aabbInA.upperBound.z - 1 };
-
-			// use type of voxel B to filter occupancy to only relevant voxel types in A
-			uint64_t occuA = nodeA.node->corners;
-			if ( ( flagsB & b3_voxTypeMask ) != b3_isFaceVoxel )
-				occuA |= nodeA.node->edges;
-			if ( ( flagsB & b3_voxTypeMask ) == b3_isCornerVoxel )
-				occuA |= nodeA.node->faces;
-
-			uint64_t occupancyA = filterOccupancy( occuA, nodeA.pos, lowerInA, upperInA, 0 );
-			while ( occupancyA )
-			{
-				uint32_t bitIndexA = countr_zero_64( occupancyA );
-				occupancyA &= ~( 1ULL << bitIndexA );
-
-				uint32_t childrenOffsetA = nodeA.node->childrenOffset;
-				uint32_t childIndexA = popcount_64( nodeA.node->occupancy & ( ( 1ULL << bitIndexA ) - 1 ) );
-
-				uint32_t indexA = ( childrenOffsetA / sizeof( b3VoxelAttrs ) ) + childIndexA;
-				uint8_t flagsA = b3GetVoxelAttrs( context->voxelsA )[indexA].flags;
-
-				// 0 -> internal voxel, 1 -> corner voxel, 2 -> edge voxel, 3 -> face voxel
-				VoxelPairBuffer* LUT[4][4] = {
-					{ NULL, NULL, NULL, NULL },
-					{ NULL, &context->fullPairs, &context->fullPairs, &context->cornerAFaceBPairs },
-					{ NULL, &context->fullPairs, &context->edgePairs, NULL },
-					{ NULL, &context->cornerBFaceAPairs, NULL, NULL },
-				};
-
-				VoxelPairBuffer* buffer = LUT[flagsA >> 6][flagsB >> 6];
-				if ( !buffer )
-					continue;
-
-				buffer->vMinAX[buffer->count] = (float)( nodeA.pos.x | ( ( bitIndexA >> 0 ) & 0x3 ) );
-				buffer->vMinAY[buffer->count] = (float)( nodeA.pos.y | ( ( bitIndexA >> 2 ) & 0x3 ) );
-				buffer->vMinAZ[buffer->count] = (float)( nodeA.pos.z | ( ( bitIndexA >> 4 ) & 0x3 ) );
-				buffer->vMinBX[buffer->count] = vMinB.x;
-				buffer->vMinBY[buffer->count] = vMinB.y;
-				buffer->vMinBZ[buffer->count] = vMinB.z;
-				buffer->flagsA[buffer->count] = flagsA;
-				buffer->flagsB[buffer->count] = flagsB;
-				buffer->count++;
-			}
-		}
+		intersectLeaves( context, nodeA, nodeB );
 	}
 	else if ( nodeA.height >= nodeB.height )
 	{
@@ -1498,7 +1500,7 @@ static void intersectNodes( VoxVoxContext* context, IntersectNode nodeA, Interse
 		while ( filteredOccupancy )
 		{
 			uint32_t bitIndex = countr_zero_64( filteredOccupancy );
-			filteredOccupancy &= ~( 1ULL << bitIndex );
+			filteredOccupancy &= filteredOccupancy - 1;
 
 			uint32_t childrenOffset = nodeA.node->childrenOffset;
 			uint32_t childIndex = popcount_64( nodeA.node->occupancy & ( ( 1ULL << bitIndex ) - 1 ) );
@@ -1541,7 +1543,7 @@ static void intersectNodes( VoxVoxContext* context, IntersectNode nodeA, Interse
 		while ( filteredOccupancy )
 		{
 			uint32_t bitIndex = countr_zero_64( filteredOccupancy );
-			filteredOccupancy &= ~( 1ULL << bitIndex );
+			filteredOccupancy &= filteredOccupancy - 1;
 
 			uint32_t childrenOffset = nodeB.node->childrenOffset;
 			uint32_t childIndex = popcount_64( nodeB.node->occupancy & ( ( 1ULL << bitIndex ) - 1 ) );
