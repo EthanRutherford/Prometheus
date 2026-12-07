@@ -17,6 +17,10 @@ typedef struct b3Uint3
 	uint32_t x, y, z;
 } b3Uint3;
 
+static inline const b3VoxelNodeExt* getVoxelNodeExt( const b3VoxelData* voxels, const b3VoxelNode* node ) {
+	return (b3VoxelNodeExt*)( (uint8_t*)voxels + voxels->extOffset + node->extOffset );
+}
+
 // Clip the query bounds to the voxel grid bounds
 static inline b3AABB computeVoxelBounds( const b3VoxelData* voxels, b3Vec3 lower, b3Vec3 upper )
 {

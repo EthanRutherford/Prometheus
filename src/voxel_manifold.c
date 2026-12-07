@@ -1326,51 +1326,19 @@ static void initVoxVoxContext( VoxCollideContext* context, VoxVoxContext* vv, b3
 		vv->extentsBInA[i] = b3MulSV( 4, vv->extentsBInA[i - 1] );
 	}
 
-	// TMP: use 256 for buffer capacities for now. This is good enough for current test cases,
-	// and this approach is subject to change anyway; I think cache misses due to how far apart these
-	// buffers are from each other dominates perf, since sequential writes are spread across different memory locations.
-	// For that reason, we might go back to array of structures instead of structure of arrays. While this all might
-	// fit into L1 cache at once, each buffer sits in different cache lines. I really need to see what the assembly is
-	// doing inside the intersection loops.
+	// note, we're using 256 as the buffer capacity for now. We'll have to see if that's big enough.
+	// it might be better to use a single large pair buffer, and then arrays of indices for each type.
 
-	vv->cornerAFaceBPairs.vMinAX = b3Bump( arena, 256 * sizeof( float ) );
-	vv->cornerAFaceBPairs.vMinAY = b3Bump( arena, 256 * sizeof( float ) );
-	vv->cornerAFaceBPairs.vMinAZ = b3Bump( arena, 256 * sizeof( float ) );
-	vv->cornerAFaceBPairs.vMinBX = b3Bump( arena, 256 * sizeof( float ) );
-	vv->cornerAFaceBPairs.vMinBY = b3Bump( arena, 256 * sizeof( float ) );
-	vv->cornerAFaceBPairs.vMinBZ = b3Bump( arena, 256 * sizeof( float ) );
-	vv->cornerAFaceBPairs.flagsA = b3Bump( arena, 256 * sizeof( uint8_t ) );
-	vv->cornerAFaceBPairs.flagsB = b3Bump( arena, 256 * sizeof( uint8_t ) );
+	vv->cornerAFaceBPairs.pairs = b3Bump( arena, 256 * sizeof( VoxelPair ) );
 	vv->cornerAFaceBPairs.count = 0;
 
-	vv->cornerBFaceAPairs.vMinAX = b3Bump( arena, 256 * sizeof( float ) );
-	vv->cornerBFaceAPairs.vMinAY = b3Bump( arena, 256 * sizeof( float ) );
-	vv->cornerBFaceAPairs.vMinAZ = b3Bump( arena, 256 * sizeof( float ) );
-	vv->cornerBFaceAPairs.vMinBX = b3Bump( arena, 256 * sizeof( float ) );
-	vv->cornerBFaceAPairs.vMinBY = b3Bump( arena, 256 * sizeof( float ) );
-	vv->cornerBFaceAPairs.vMinBZ = b3Bump( arena, 256 * sizeof( float ) );
-	vv->cornerBFaceAPairs.flagsA = b3Bump( arena, 256 * sizeof( uint8_t ) );
-	vv->cornerBFaceAPairs.flagsB = b3Bump( arena, 256 * sizeof( uint8_t ) );
+	vv->cornerBFaceAPairs.pairs = b3Bump( arena, 256 * sizeof( VoxelPair ) );
 	vv->cornerBFaceAPairs.count = 0;
 
-	vv->edgePairs.vMinAX = b3Bump( arena, 256 * sizeof( float ) );
-	vv->edgePairs.vMinAY = b3Bump( arena, 256 * sizeof( float ) );
-	vv->edgePairs.vMinAZ = b3Bump( arena, 256 * sizeof( float ) );
-	vv->edgePairs.vMinBX = b3Bump( arena, 256 * sizeof( float ) );
-	vv->edgePairs.vMinBY = b3Bump( arena, 256 * sizeof( float ) );
-	vv->edgePairs.vMinBZ = b3Bump( arena, 256 * sizeof( float ) );
-	vv->edgePairs.flagsA = b3Bump( arena, 256 * sizeof( uint8_t ) );
-	vv->edgePairs.flagsB = b3Bump( arena, 256 * sizeof( uint8_t ) );
+	vv->edgePairs.pairs = b3Bump( arena, 256 * sizeof( VoxelPair ) );
 	vv->edgePairs.count = 0;
 
-	vv->fullPairs.vMinAX = b3Bump( arena, 256 * sizeof( float ) );
-	vv->fullPairs.vMinAY = b3Bump( arena, 256 * sizeof( float ) );
-	vv->fullPairs.vMinAZ = b3Bump( arena, 256 * sizeof( float ) );
-	vv->fullPairs.vMinBX = b3Bump( arena, 256 * sizeof( float ) );
-	vv->fullPairs.vMinBY = b3Bump( arena, 256 * sizeof( float ) );
-	vv->fullPairs.vMinBZ = b3Bump( arena, 256 * sizeof( float ) );
-	vv->fullPairs.flagsA = b3Bump( arena, 256 * sizeof( uint8_t ) );
-	vv->fullPairs.flagsB = b3Bump( arena, 256 * sizeof( uint8_t ) );
+	vv->fullPairs.pairs = b3Bump( arena, 256 * sizeof( VoxelPair ) );
 	vv->fullPairs.count = 0;
 }
 
@@ -1389,8 +1357,15 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 	// loop.
 	// - Of course, finally, transform multiple voxels simultaneously with SIMD.
 
-	const b3VoxelNodeExt* extA = (b3VoxelNodeExt*)( (uint8_t*)context->voxelsA + context->voxelsA->extOffset + nodeA.node->extOffset );
-	const b3VoxelNodeExt* extB = (b3VoxelNodeExt*)( (uint8_t*)context->voxelsB + context->voxelsB->extOffset + nodeB.node->extOffset );
+	// another idea I've had just recently is to separate the intersection logic into two phases. The first phase,
+	// which we know is very fast, is to build a set of leaf node pairs, and not step into the voxels just yet. During
+	// this phase, we can precompute data, like transformed voxel positions, once per unique leaf node. Then, finally,
+	// the second phase is intersecting all of the leaf node pairs from the first phase, using the precomputed data for
+	// the intersection tests, without having to recompute the transformed positions for each voxel potentially multiple
+	// times.
+
+	const b3VoxelNodeExt* extA = getVoxelNodeExt( context->voxelsA, nodeA.node );
+	const b3VoxelNodeExt* extB = getVoxelNodeExt( context->voxelsB, nodeB.node );
 	const b3VoxelAttrs* attrsA = b3GetVoxelAttrs( context->voxelsA );
 	const b3VoxelAttrs* attrsB = b3GetVoxelAttrs( context->voxelsB );
 	uint32_t childrenOffsetA = nodeA.node->childrenOffset;
@@ -1415,7 +1390,16 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 						 (uint32_t)aabbInB.lowerBound.z };
 	b3Uint3 upperInB = { (uint32_t)aabbInB.upperBound.x - 1, (uint32_t)aabbInB.upperBound.y - 1,
 						 (uint32_t)aabbInB.upperBound.z - 1 };
-	uint64_t occuB = extB->corners | extB->edges | extB->faces;
+	
+	// determine which types of voxels in B are relevant based on the type of voxels present in A
+	uint64_t occuB = 0;
+	if (extA->corners != 0)
+		occuB = extB->corners | extB->edges | extB->faces;
+	else if (extA->edges != 0)
+		occuB = extB->corners | extB->edges;
+	else if (extA->faces != 0)
+		occuB = extB->corners;
+
 	uint64_t occupancyB = filterOccupancy( occuB, nodeB.pos, lowerInB, upperInB, 0 );
 	while ( occupancyB )
 	{
@@ -1456,19 +1440,21 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 			uint32_t bitIndexA = countr_zero_64( occupancyA );
 			occupancyA &= occupancyA - 1;
 
+			b3Vec3 vMinA = {
+				(float)( nodeA.pos.x | ( ( bitIndexA >> 0 ) & 0x3 ) ),
+				(float)( nodeA.pos.y | ( ( bitIndexA >> 2 ) & 0x3 ) ),
+				(float)( nodeA.pos.z | ( ( bitIndexA >> 4 ) & 0x3 ) ),
+			};
+
 			uint32_t childIndexA = popcount_64( nodeA.node->occupancy & ( ( 1ULL << bitIndexA ) - 1 ) );
 			uint32_t indexA = ( childrenOffsetA / sizeof( b3VoxelAttrs ) ) + childIndexA;
 			uint8_t flagsA = attrsA[indexA].flags;
 
 			VoxelPairBuffer* buffer = LUT[flagsA >> 6][flagsB >> 6];
-			buffer->vMinAX[buffer->count] = (float)( nodeA.pos.x | ( ( bitIndexA >> 0 ) & 0x3 ) );
-			buffer->vMinAY[buffer->count] = (float)( nodeA.pos.y | ( ( bitIndexA >> 2 ) & 0x3 ) );
-			buffer->vMinAZ[buffer->count] = (float)( nodeA.pos.z | ( ( bitIndexA >> 4 ) & 0x3 ) );
-			buffer->vMinBX[buffer->count] = vMinB.x;
-			buffer->vMinBY[buffer->count] = vMinB.y;
-			buffer->vMinBZ[buffer->count] = vMinB.z;
-			buffer->flagsA[buffer->count] = flagsA;
-			buffer->flagsB[buffer->count] = flagsB;
+			buffer->pairs[buffer->count].centerA = b3Add( vMinA, b3Vec3Of( 0.5f ) );
+			buffer->pairs[buffer->count].centerB = centerB;
+			buffer->pairs[buffer->count].flagsA = flagsA;
+			buffer->pairs[buffer->count].flagsB = flagsB;
 			buffer->count++;
 		}
 	}
@@ -1650,13 +1636,11 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 
 	for ( int i = 0; i < vv.cornerAFaceBPairs.count; i++ )
 	{
-		b3Vec3 centerA = { vv.cornerAFaceBPairs.vMinAX[i] + 0.5f, vv.cornerAFaceBPairs.vMinAY[i] + 0.5f,
-						   vv.cornerAFaceBPairs.vMinAZ[i] + 0.5f };
-		b3Vec3 centerB = { vv.cornerAFaceBPairs.vMinBX[i] + 0.5f, vv.cornerAFaceBPairs.vMinBY[i] + 0.5f,
-						   vv.cornerAFaceBPairs.vMinBZ[i] + 0.5f };
+		b3Vec3 centerA = vv.cornerAFaceBPairs.pairs[i].centerA;
+		b3Vec3 centerB = vv.cornerAFaceBPairs.pairs[i].centerB;
 		centerA = transformPointMat( vv.aToBMat, vv.aToBVec, centerA );
-		uint8_t flagsA = vv.cornerAFaceBPairs.flagsA[i];
-		uint8_t flagsB = vv.cornerAFaceBPairs.flagsB[i];
+		uint8_t flagsA = vv.cornerAFaceBPairs.pairs[i].flagsA;
+		uint8_t flagsB = vv.cornerAFaceBPairs.pairs[i].flagsB;
 
 		// determine the reference face on B using the flags and centers
 		static uint8_t axisMasks[] = { b3_voxXsMask, b3_voxYsMask, b3_voxZsMask };
@@ -1738,13 +1722,11 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 
 	for ( int i = 0; i < vv.cornerBFaceAPairs.count; i++ )
 	{
-		b3Vec3 centerA = { vv.cornerBFaceAPairs.vMinAX[i] + 0.5f, vv.cornerBFaceAPairs.vMinAY[i] + 0.5f,
-						   vv.cornerBFaceAPairs.vMinAZ[i] + 0.5f };
-		b3Vec3 centerB = { vv.cornerBFaceAPairs.vMinBX[i] + 0.5f, vv.cornerBFaceAPairs.vMinBY[i] + 0.5f,
-						   vv.cornerBFaceAPairs.vMinBZ[i] + 0.5f };
+		b3Vec3 centerA = vv.cornerBFaceAPairs.pairs[i].centerA;
+		b3Vec3 centerB = vv.cornerBFaceAPairs.pairs[i].centerB;
 		centerB = transformPointMat( vv.bToAMat, vv.bToAVec, centerB );
-		uint8_t flagsA = vv.cornerBFaceAPairs.flagsA[i];
-		uint8_t flagsB = vv.cornerBFaceAPairs.flagsB[i];
+		uint8_t flagsA = vv.cornerBFaceAPairs.pairs[i].flagsA;
+		uint8_t flagsB = vv.cornerBFaceAPairs.pairs[i].flagsB;
 
 		// determine the reference face on A using the flags and centers
 		static uint8_t axisMasks[] = { b3_voxXsMask, b3_voxYsMask, b3_voxZsMask };
@@ -1837,10 +1819,8 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 	{
 		// TMP: sphere-sphere collision for now
 
-		b3Vec3 centerA = { vv.edgePairs.vMinAX[i] + 0.5f, vv.edgePairs.vMinAY[i] + 0.5f,
-						   vv.edgePairs.vMinAZ[i] + 0.5f };
-		b3Vec3 centerB = { vv.edgePairs.vMinBX[i] + 0.5f, vv.edgePairs.vMinBY[i] + 0.5f,
-						   vv.edgePairs.vMinBZ[i] + 0.5f };
+		b3Vec3 centerA = vv.edgePairs.pairs[i].centerA;
+		b3Vec3 centerB = vv.edgePairs.pairs[i].centerB;
 		centerB = transformPointMat( vv.bToAMat, vv.bToAVec, centerB );
 
 		float combinedRadius = 1.0f;
@@ -1868,10 +1848,8 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 	{
 		// TMP: sphere-sphere collision for now
 
-		b3Vec3 centerA = { vv.fullPairs.vMinAX[i] + 0.5f, vv.fullPairs.vMinAY[i] + 0.5f,
-						   vv.fullPairs.vMinAZ[i] + 0.5f };
-		b3Vec3 centerB = { vv.fullPairs.vMinBX[i] + 0.5f, vv.fullPairs.vMinBY[i] + 0.5f,
-						   vv.fullPairs.vMinBZ[i] + 0.5f };
+		b3Vec3 centerA = vv.fullPairs.pairs[i].centerA;
+		b3Vec3 centerB = vv.fullPairs.pairs[i].centerB;
 		centerB = transformPointMat( vv.bToAMat, vv.bToAVec, centerB );
 
 		float combinedRadius = 1.0f;

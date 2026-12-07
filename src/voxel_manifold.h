@@ -9,16 +9,17 @@ typedef struct CacheRefreshContext
 	b3VoxelQueryCache* cache;
 } CacheRefreshContext;
 
+typedef struct VoxelPair
+{
+	b3Vec3 centerA;
+	b3Vec3 centerB;
+	uint8_t flagsA;
+	uint8_t flagsB;
+} VoxelPair;
+
 typedef struct VoxelPairBuffer
 {
-	float* vMinAX;
-	float* vMinAY;
-	float* vMinAZ;
-	float* vMinBX;
-	float* vMinBY;
-	float* vMinBZ;
-	uint8_t* flagsA;
-	uint8_t* flagsB;
+	VoxelPair* pairs;
 	int count;
 } VoxelPairBuffer;
 
