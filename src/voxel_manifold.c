@@ -1390,14 +1390,14 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 						 (uint32_t)aabbInB.lowerBound.z };
 	b3Uint3 upperInB = { (uint32_t)aabbInB.upperBound.x - 1, (uint32_t)aabbInB.upperBound.y - 1,
 						 (uint32_t)aabbInB.upperBound.z - 1 };
-	
+
 	// determine which types of voxels in B are relevant based on the type of voxels present in A
 	uint64_t occuB = 0;
-	if (extA->corners != 0)
+	if ( extA->corners != 0 )
 		occuB = extB->corners | extB->edges | extB->faces;
-	else if (extA->edges != 0)
+	else if ( extA->edges != 0 )
 		occuB = extB->corners | extB->edges;
-	else if (extA->faces != 0)
+	else if ( extA->faces != 0 )
 		occuB = extB->corners;
 
 	uint64_t occupancyB = filterOccupancy( occuB, nodeB.pos, lowerInB, upperInB, 0 );
@@ -1445,13 +1445,21 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 				(float)( nodeA.pos.y | ( ( bitIndexA >> 2 ) & 0x3 ) ),
 				(float)( nodeA.pos.z | ( ( bitIndexA >> 4 ) & 0x3 ) ),
 			};
+			b3Vec3 centerA = b3Add( vMinA, b3Vec3Of( 0.5f ) );
+			b3Vec3 centerAInB = transformPointMat( context->aToBMat, context->aToBVec, centerA );
+			extentsInB = context->extentsAInB[0];
+			b3Vec3 minInB = b3Sub( b3Sub( centerAInB, extentsInB ), b3Vec3Of( context->specDist ) );
+			b3Vec3 maxInB = b3Add( b3Add( centerAInB, extentsInB ), b3Vec3Of( context->specDist ) );
+			if ( minInB.x >= centerB.x + 0.5f || maxInB.x <= centerB.x - 0.5f || minInB.y >= centerB.y + 0.5f ||
+				 maxInB.y <= centerB.y - 0.5f || minInB.z >= centerB.z + 0.5f || maxInB.z <= centerB.z - 0.5f )
+				continue;
 
 			uint32_t childIndexA = popcount_64( nodeA.node->occupancy & ( ( 1ULL << bitIndexA ) - 1 ) );
 			uint32_t indexA = ( childrenOffsetA / sizeof( b3VoxelAttrs ) ) + childIndexA;
 			uint8_t flagsA = attrsA[indexA].flags;
 
 			VoxelPairBuffer* buffer = LUT[flagsA >> 6][flagsB >> 6];
-			buffer->pairs[buffer->count].centerA = b3Add( vMinA, b3Vec3Of( 0.5f ) );
+			buffer->pairs[buffer->count].centerA = centerA;
 			buffer->pairs[buffer->count].centerB = centerB;
 			buffer->pairs[buffer->count].flagsA = flagsA;
 			buffer->pairs[buffer->count].flagsB = flagsB;
@@ -1554,7 +1562,7 @@ static void intersectNodes( VoxVoxContext* context, IntersectNode nodeA, Interse
 	}
 }
 
-static void intersectVoxels( VoxVoxContext* vv )
+static void intersectVoxelTrees( VoxVoxContext* vv )
 {
 	const b3VoxelNode* rootNodeA = (const b3VoxelNode*)( (uint8_t*)vv->voxelsA + vv->voxelsA->nodeOffset );
 	const b3VoxelNode* rootNodeB = (const b3VoxelNode*)( (uint8_t*)vv->voxelsB + vv->voxelsB->nodeOffset );
@@ -1574,15 +1582,20 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 
 	uint64_t ticks = b3GetTicks();
 
+	// Intersect the voxel trees to find potential collision pairs
+	// This performs overlap tests in both spaces, so all voxel pairs that result have
+	// passed the 6 face normal SAT tests.
 	VoxVoxContext vv;
 	initVoxVoxContext( context, &vv, bToA, &arena );
-	intersectVoxels( &vv );
+	intersectVoxelTrees( &vv );
 
 	// profiling shows isect is the most expensive part of vox-vox, by a factor of 10.
 	// This is the most important thing to optimize or find a way to reuse work from frame to frame.
 	*isectMs = b3GetMilliseconds( ticks );
 
 	// precompute SAT data for voxels
+
+	static uint8_t axisMasks[] = { b3_voxXsMask, b3_voxYsMask, b3_voxZsMask };
 
 	// support directions for B's faces in A space, per face of B
 	b3Vec3 supportDirsBInA[3][2];
@@ -1592,6 +1605,9 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 	b3Vec3 supportDirsAInB[3][2];
 	// offset of support vertex of B in A space, per face of A
 	b3Vec3 supportOffsetsBInA[3][2];
+
+	// edge extents along separation axes for SAT tests between voxel edges
+	float edgeExts[3][3] = { 0 };
 
 	// float edgeTolerance = B3_LINEAR_SLOP * vv.invScale;
 
@@ -1631,7 +1647,20 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 			}
 		}
 	}
-	{ // precompute edge/edge axes
+	{ // precompute sum of extents along edge separating axes
+		// Real-Time Collision Detection, section 4.4.1, Christer Ericson
+		// All voxels have half extents of 0.5, so we can factor that out and multiply by 0.5 at the end,
+		// saving 3 multiplications per edge extent calculation.
+		b3Matrix3 absB2A = b3AbsMatrix3( vv.bToAMat );
+		edgeExts[0][0] = ( absB2A.cx.y + absB2A.cx.z + absB2A.cy.x + absB2A.cz.x ) * 0.5f;
+		edgeExts[0][1] = ( absB2A.cy.y + absB2A.cy.z + absB2A.cx.x + absB2A.cz.x ) * 0.5f;
+		edgeExts[0][2] = ( absB2A.cz.y + absB2A.cz.z + absB2A.cx.x + absB2A.cy.x ) * 0.5f;
+		edgeExts[1][0] = ( absB2A.cx.x + absB2A.cx.z + absB2A.cy.y + absB2A.cz.y ) * 0.5f;
+		edgeExts[1][1] = ( absB2A.cy.x + absB2A.cy.z + absB2A.cx.y + absB2A.cz.y ) * 0.5f;
+		edgeExts[1][2] = ( absB2A.cz.x + absB2A.cz.z + absB2A.cx.y + absB2A.cy.y ) * 0.5f;
+		edgeExts[2][0] = ( absB2A.cx.x + absB2A.cx.y + absB2A.cy.z + absB2A.cz.z ) * 0.5f;
+		edgeExts[2][1] = ( absB2A.cy.x + absB2A.cy.y + absB2A.cx.z + absB2A.cz.z ) * 0.5f;
+		edgeExts[2][2] = ( absB2A.cz.x + absB2A.cz.y + absB2A.cx.z + absB2A.cy.z ) * 0.5f;
 	}
 
 	for ( int i = 0; i < vv.cornerAFaceBPairs.count; i++ )
@@ -1729,7 +1758,6 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 		uint8_t flagsB = vv.cornerBFaceAPairs.pairs[i].flagsB;
 
 		// determine the reference face on A using the flags and centers
-		static uint8_t axisMasks[] = { b3_voxXsMask, b3_voxYsMask, b3_voxZsMask };
 		b3Vec3 d = b3Sub( centerB, centerA );
 
 		// face voxels only have one axis with exposed faces, find which axis is not enclosed
@@ -1817,31 +1845,108 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 
 	for ( int i = 0; i < vv.edgePairs.count; i++ )
 	{
-		// TMP: sphere-sphere collision for now
+		// used to determine if two edges on the same voxel are close to the same distance
+		// from the opposing voxel's edge, in which case we break ties using the voxel flags
+		static const float edgeEpsilon = 0.005f;
 
 		b3Vec3 centerA = vv.edgePairs.pairs[i].centerA;
 		b3Vec3 centerB = vv.edgePairs.pairs[i].centerB;
 		centerB = transformPointMat( vv.bToAMat, vv.bToAVec, centerB );
+		uint8_t flagsA = vv.edgePairs.pairs[i].flagsA;
+		uint8_t flagsB = vv.edgePairs.pairs[i].flagsB;
 
-		float combinedRadius = 1.0f;
-		float maxDist = combinedRadius + vv.specDist;
+		b3Vec3 d = b3Sub( centerB, centerA );
+		int axisA = countr_zero_32( flagsA & ( flagsA >> 3 ) );
+		int axisB = countr_zero_32( flagsB & ( flagsB >> 3 ) );
 
-		b3Vec3 diff = b3Sub( centerB, centerA );
-		float distSqr = b3Dot( diff, diff );
+		int altAxisA0 = ( axisA + 1 ) % 3;
+		int altAxisA1 = ( axisA + 2 ) % 3;
+		int altAxisB0 = ( axisB + 1 ) % 3;
+		int altAxisB1 = ( axisB + 2 ) % 3;
 
-		if ( distSqr <= maxDist * maxDist )
-		{
-			b3Vec3 pt = b3Add( centerA, b3MulSV( 0.5f, diff ) );
-			float sep = sqrtf( distSqr ) - combinedRadius;
+		// test the edge axis for separation
+		float dot = b3AbsFloat( FLT( d, altAxisA1 ) * FLT( COLUMN( vv.bToAMat, axisB ), altAxisA0 ) -
+								FLT( d, altAxisA0 ) * FLT( COLUMN( vv.bToAMat, axisB ), altAxisA1 ) );
+		if ( dot - edgeExts[axisA][axisB] > vv.specDist )
+			continue;
 
-			b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount++;
-			m->normal = b3MulSV( 1.0f / distSqr, diff );
-			m->points = context->pointBuffer + context->pointCount++;
+		// reconstruct L
+		b3Vec3 L = { 0 };
+		FLT( L, altAxisA0 ) = -FLT( COLUMN( vv.bToAMat, axisB ), altAxisA1 );
+		FLT( L, altAxisA1 ) = FLT( COLUMN( vv.bToAMat, axisB ), altAxisA0 );
 
-			m->points[0].point = b3MulSV( context->voxelsA.scale, pt );
-			m->points[0].separation = sep * context->voxelsA.scale;
-			m->pointCount = 1;
-		}
+		// compute the contact normal, pointing from A to B
+		b3Vec3 normal = b3Normalize( L );
+		if ( b3Dot( normal, d ) < 0.0f )
+			normal = b3Neg( normal );
+
+		// form pA in local space
+		float altA0 = b3AbsFloat( FLT( normal, altAxisA0 ) ) > edgeEpsilon
+						  ? ( FLT( normal, altAxisA0 ) >= 0.0f ? 0.5f : -0.5f )
+						  : ( flagsA & ( 1 << altAxisA0 ) ? -0.5f : 0.5f );
+		float altA1 = b3AbsFloat( FLT( normal, altAxisA1 ) ) > edgeEpsilon
+						  ? ( FLT( normal, altAxisA1 ) >= 0.0f ? 0.5f : -0.5f )
+						  : ( flagsA & ( 1 << altAxisA1 ) ? -0.5f : 0.5f );
+
+		b3Vec3 pA = centerA;
+		FLT( pA, altAxisA0 ) += altA0;
+		FLT( pA, altAxisA1 ) += altA1;
+		FLT( pA, axisA ) += -0.5;
+
+		// check that the selected edge is a structural edge
+		uint32_t edgeNeighborsA = axisNeighbors[altAxisA0][altA0 >= 0.0f] | axisNeighbors[altAxisA1][altA1 >= 0.0f];
+		if ( ( flagsA & edgeNeighborsA ) != 0 )
+			continue;
+
+		// form pB in local space
+		b3Vec3 negNormal = b3Neg( b3MulMV( vv.aToBMat, normal ) );
+
+		float altB0 = b3AbsFloat( FLT( negNormal, altAxisB0 ) ) > edgeEpsilon
+						  ? ( FLT( negNormal, altAxisB0 ) >= 0.0f ? 0.5f : -0.5f )
+						  : ( flagsB & ( 1 << altAxisB0 ) ? -0.5f : 0.5f );
+		float altB1 = b3AbsFloat( FLT( negNormal, altAxisB1 ) ) > edgeEpsilon
+						  ? ( FLT( negNormal, altAxisB1 ) >= 0.0f ? 0.5f : -0.5f )
+						  : ( flagsB & ( 1 << altAxisB1 ) ? -0.5f : 0.5f );
+
+		b3Vec3 pB = vv.edgePairs.pairs[i].centerB;
+		FLT( pB, altAxisB0 ) += altB0;
+		FLT( pB, altAxisB1 ) += altB1;
+		FLT( pB, axisB ) += -0.5;
+
+		// check that the selected edge is a structural edge
+		uint32_t edgeNeighborsB = axisNeighbors[altAxisB0][altB0 >= 0.0f] | axisNeighbors[altAxisB1][altB1 >= 0.0f];
+		if ( ( flagsB & edgeNeighborsB ) != 0 )
+			continue;
+
+		// transform pB to A's local space
+		pB = transformPointMat( vv.bToAMat, vv.bToAVec, pB );
+
+		// get the edge direction vectors for A and B in A's local space
+		// For A, the edge direction is along axisA
+		// For B, the edge direction is along axisB in A's local space, which is
+		// conveniently the corresponding column of the transformation matrix.
+		// And since voxels are unit width, the normal vector is all we need.
+		b3Vec3 eA = { 0 };
+		FLT( eA, axisA ) = 1.0f;
+		b3Vec3 eB = COLUMN( vv.bToAMat, axisB );
+
+		// compute the closest points on the two edges
+		b3SegmentDistanceResult result = b3LineDistance( pA, eA, pB, eB );
+		if ( !( 0.0f <= result.fraction1 && result.fraction1 < 1.0f ) ||
+			 !( 0.0f <= result.fraction2 && result.fraction2 < 1.0f ) )
+			continue;
+
+		// create the contact point in the local manifold
+		float separation = b3Dot( normal, b3Sub( result.point2, result.point1 ) );
+		b3Vec3 point = b3MulSV( 0.5f, b3Add( result.point1, result.point2 ) );
+
+		b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount++;
+		m->normal = normal;
+		m->points = context->pointBuffer + context->pointCount++;
+
+		m->points[0].point = b3MulSV( context->voxelsA.scale, point );
+		m->points[0].separation = separation * context->voxelsA.scale;
+		m->pointCount = 1;
 	}
 
 	for ( int i = 0; i < vv.fullPairs.count; i++ )
