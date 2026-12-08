@@ -791,6 +791,12 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 					continue;
 				}
 
+				if ( FLT( pt, normalAxisA ) < FLT( voxMin, normalAxisA ) - specDist ||
+					 FLT( pt, normalAxisA ) > FLT( voxMax, normalAxisA ) + specDist )
+				{
+					continue;
+				}
+
 				float vh = FLT( pt, normalAxisA );
 				float vv =
 					FLT( bestNormalA, normalAxisA ) < 0 ? FLT( voxMin, normalAxisA ) : FLT( voxMax, normalAxisA );
