@@ -1123,7 +1123,7 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 			b3Vec3 dir = voxSupportDirs[bestFaceIndexB];
 			b3Vec3 absDir = b3Abs( dir );
 
-			// get ref face on voxel
+			// get incident face on voxel
 			int normalAxis = absDir.x > absDir.y ? ( absDir.x > absDir.z ? 0 : 2 ) : ( absDir.y > absDir.z ? 1 : 2 );
 			int altAxis0 = ( normalAxis + 1 ) % 3;
 			int altAxis1 = ( normalAxis + 2 ) % 3;
@@ -1146,7 +1146,7 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 			int edgeBufferA[B3_MAX_CLIP_POINTS];
 			int edgeBufferB[B3_MAX_CLIP_POINTS];
 
-			// create clip polygon for the reference face on the voxel
+			// create clip polygon for the incident face on the voxel
 			b3Vec3 faceCenter = b3Add( vcInB, normalOffset );
 			b3Vec3* srcPoly = polyBufferA;
 			int* srcEdges = edgeBufferA;
@@ -1577,6 +1577,249 @@ static void intersectVoxelTrees( VoxVoxContext* vv )
 	intersectNodes( vv, rootA, rootB );
 }
 
+static inline bool voxVoxFaceSAT( b3Vec3 extents, b3Vec3 d, uint32_t flags, float specDist, float* bestSep,
+								  int* bestAxis, int* bestSign )
+{
+	for ( int axis = 0; axis < 3; axis++ )
+	{
+		bool hasNegNeighbor = ( flags & axisNeighbors[axis][0] ) != 0;
+		bool hasPosNeighbor = ( flags & axisNeighbors[axis][1] ) != 0;
+		float negSep = -FLT( d, axis ) - ( FLT( extents, axis ) + 0.5f );
+		float posSep = FLT( d, axis ) - ( FLT( extents, axis ) + 0.5f );
+		float negTol = hasNegNeighbor ? 0.0f : specDist;
+		float posTol = hasPosNeighbor ? 0.0f : specDist;
+		if ( negSep > negTol || posSep >= posTol )
+		{
+			return true;
+		}
+
+		if ( negSep > *bestSep && !hasNegNeighbor )
+		{
+			*bestSep = negSep;
+			*bestAxis = axis;
+			*bestSign = 0;
+		}
+		if ( posSep > *bestSep && !hasPosNeighbor )
+		{
+			*bestSep = posSep;
+			*bestAxis = axis;
+			*bestSign = 1;
+		}
+	}
+
+	return false;
+}
+
+static inline bool voxVoxEdgePair( float edgeExts[3][3], b3Matrix3 bToAMat, int axisA, int axisB, b3Vec3 d,
+								   float specDist )
+{
+	int altAxisA0 = ( axisA + 1 ) % 3;
+	int altAxisA1 = ( axisA + 2 ) % 3;
+
+	// test the edge axis for separation
+	float dot = b3AbsFloat( FLT( d, altAxisA1 ) * FLT( COLUMN( bToAMat, axisB ), altAxisA0 ) -
+							FLT( d, altAxisA0 ) * FLT( COLUMN( bToAMat, axisB ), altAxisA1 ) );
+	if ( dot - edgeExts[axisA][axisB] > specDist )
+		return true;
+
+	return false;
+}
+
+static inline bool voxVoxEdgeSAT( float edgeExts[3][3], b3Matrix3 bToAMat, b3Vec3 d, float specDist )
+{
+	// TODO: feature pair extraction for edge-edge SAT tests
+
+	for ( int axisA = 0; axisA < 3; axisA++ )
+	{
+		for ( int axisB = 0; axisB < 3; axisB++ )
+		{
+			if ( voxVoxEdgePair( edgeExts, bToAMat, axisA, axisB, d, specDist ) )
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+static inline int voxVoxClipPoly( b3Vec3 refCenter, int refAxis, uint32_t refFlags, b3Vec3 incCenter, uint32_t incFlags,
+								  b3Matrix3 incToRefMat, b3Vec3 supportDir, b3Vec3* outPoints )
+{
+	b3Vec3 absDir = b3Abs( supportDir );
+
+	// incident axis is the axis with the largest component in supportDir
+	int incAxis = ( absDir.x > absDir.y ) ? ( absDir.x > absDir.z ? 0 : 2 ) : ( absDir.y > absDir.z ? 1 : 2 );
+
+	// incident sign is the sign of the support direction along the incident axis
+	int incSign = FLT( supportDir, incAxis ) < 0.0f ? 0 : 1;
+
+	// skip if the incident face is blocked by a neighboring voxel
+	if ( ( incFlags & axisNeighbors[incAxis][incSign] ) != 0 )
+		return 0;
+
+	// alternate axes for the reference
+	int refAltAxis0 = ( refAxis + 1 ) % 3;
+	int refAltAxis1 = ( refAxis + 2 ) % 3;
+
+	// get lists of clipping and non-clipping axes for the reference face
+	int clippingAxes[4][2];
+	int nonClippingAxes[4][2];
+	int clippingCount = 0;
+	int nonClippingCount = 0;
+
+	for ( int i = 0; i < 2; i++ )
+	{
+		int axis = ( i == 0 ) ? refAltAxis0 : refAltAxis1;
+		for ( int j = 0; j < 2; j++ )
+		{
+			if ( ( refFlags & axisNeighbors[axis][j] ) == 0 )
+			{
+				clippingAxes[clippingCount][0] = axis;
+				clippingAxes[clippingCount][1] = j;
+				clippingCount++;
+			}
+			else
+			{
+				nonClippingAxes[nonClippingCount][0] = axis;
+				nonClippingAxes[nonClippingCount][1] = j;
+				nonClippingCount++;
+			}
+		}
+	}
+
+	// alternate axes for the incident face
+	int incAltAxis0 = ( incAxis + 1 ) % 3;
+	int incAltAxis1 = ( incAxis + 2 ) % 3;
+
+	// determine which edges of the incident face can potentially collide based on neighboring voxels
+	bool edgeCanCollide[5] = {
+		!( incFlags & axisNeighbors[incAltAxis0][1] ),
+		!( incFlags & axisNeighbors[incAltAxis1][0] ),
+		!( incFlags & axisNeighbors[incAltAxis0][0] ),
+		!( incFlags & axisNeighbors[incAltAxis1][1] ),
+		true, // sentinel for edges created during clipping, which are not part of the original face
+	};
+
+	// get the offsets for the incident face on B
+	b3Vec3 normalOffset = b3MulSV( copysignf( 0.5f, FLT( supportDir, incAxis ) ), COLUMN( incToRefMat, incAxis ) );
+	b3Vec3 altOffset0 = b3MulSV( 0.5f, COLUMN( incToRefMat, incAltAxis0 ) );
+	b3Vec3 altOffset1 = b3MulSV( 0.5f, COLUMN( incToRefMat, incAltAxis1 ) );
+
+	// initialize polygon and edge buffers for clipping
+	b3Vec3 polyBufferA[B3_MAX_CLIP_POINTS];
+	b3Vec3 polyBufferB[B3_MAX_CLIP_POINTS];
+	int edgeBufferA[B3_MAX_CLIP_POINTS];
+	int edgeBufferB[B3_MAX_CLIP_POINTS];
+
+	b3Vec3 faceCenter = b3Add( incCenter, normalOffset );
+	b3Vec3* srcPoly = polyBufferA;
+	int* srcEdges = edgeBufferA;
+	int srcPolyCount = 4;
+	srcPoly[0] = b3Add( faceCenter, b3Add( altOffset0, altOffset1 ) );
+	srcPoly[1] = b3Add( faceCenter, b3Add( altOffset0, b3Neg( altOffset1 ) ) );
+	srcPoly[2] = b3Add( faceCenter, b3Add( b3Neg( altOffset0 ), b3Neg( altOffset1 ) ) );
+	srcPoly[3] = b3Add( faceCenter, b3Add( b3Neg( altOffset0 ), altOffset1 ) );
+	srcEdges[0] = 0;
+	srcEdges[1] = 1;
+	srcEdges[2] = 2;
+	srcEdges[3] = 3;
+
+	// perform clipping against the reference face
+	b3Vec3* dstPoly = polyBufferB;
+	int* dstEdges = edgeBufferB;
+	int dstPolyCount = 0;
+	for ( int i = 0; i < clippingCount; i++ )
+	{
+		int axis = clippingAxes[i][0];
+		int sign = clippingAxes[i][1];
+
+		float edge = FLT( refCenter, axis ) + ( sign == 1 ? 0.5f : -0.5f );
+
+		b3Vec3 p0 = srcPoly[srcPolyCount - 1];
+		int e0 = srcEdges[srcPolyCount - 1];
+		float sep0 = sign == 1 ? FLT( p0, axis ) - edge : edge - FLT( p0, axis );
+		bool in0 = sign == 1 ? sep0 < 0.0f : sep0 <= 0.0f;
+		for ( int j = 0; j < srcPolyCount; j++ )
+		{
+			b3Vec3 p1 = srcPoly[j];
+			int e1 = srcEdges[j];
+			float sep1 = sign == 1 ? FLT( p1, axis ) - edge : edge - FLT( p1, axis );
+			bool in1 = sign == 1 ? sep1 < 0.0f : sep1 <= 0.0f;
+			if ( in0 && in1 )
+			{
+				// both points are inside the clipping plane, keep the current point
+				dstPoly[dstPolyCount] = p1;
+				dstEdges[dstPolyCount++] = e1;
+			}
+			else if ( in0 && !in1 )
+			{
+				// edge goes from inside to outside, keep intersection point
+				float t = sep0 / ( sep0 - sep1 );
+				dstPoly[dstPolyCount] = b3Lerp( p0, p1, t );
+				dstEdges[dstPolyCount++] = 4;
+			}
+			else if ( !in0 && in1 )
+			{
+				// edge goes from outside to inside, keep intersection and current point
+				float t = sep0 / ( sep0 - sep1 );
+				dstPoly[dstPolyCount] = b3Lerp( p0, p1, t );
+				dstEdges[dstPolyCount++] = e0;
+				dstPoly[dstPolyCount] = p1;
+				dstEdges[dstPolyCount++] = e1;
+			}
+
+			p0 = p1;
+			e0 = e1;
+			sep0 = sep1;
+			in0 = in1;
+		}
+
+		B3_SWAP( srcPoly, dstPoly );
+		B3_SWAP( srcEdges, dstEdges );
+		srcPolyCount = dstPolyCount;
+		dstPolyCount = 0;
+	}
+
+	// cull points outside the non-clipping axes
+	for ( int i = 0; i < nonClippingCount; i++ )
+	{
+		int axis = nonClippingAxes[i][0];
+		int sign = nonClippingAxes[i][1];
+		float edge = FLT( refCenter, axis ) + ( sign == 1 ? 0.5f : -0.5f );
+
+		int out = 0;
+		for ( int j = 0; j < srcPolyCount; j++ )
+		{
+			float p = FLT( srcPoly[j], axis );
+			float sep = sign == 1 ? p - edge : edge - p;
+			bool in = sign == 1 ? sep < 0.0f : sep <= 0.0f;
+			if ( in )
+			{
+				srcPoly[out] = srcPoly[j];
+				srcEdges[out] = srcEdges[j];
+				out++;
+			}
+		}
+
+		srcPolyCount = out;
+	}
+
+	// return points that survived clipping
+	int outCount = 0;
+	for ( int i = 0, j = srcPolyCount - 1; i < srcPolyCount; j = i, i++ )
+	{
+		// if the point lies along a non-structural edge, cull it
+		int incomingEdge = srcEdges[j];
+		int outgoingEdge = srcEdges[i];
+		if ( !edgeCanCollide[incomingEdge] || !edgeCanCollide[outgoingEdge] )
+			continue;
+
+		outPoints[outCount++] = srcPoly[i];
+	}
+
+	return outCount;
+}
+
 static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena arena, float* isectMs, float* collMs )
 {
 	// While supporting voxel collisions between shapes of varying scales is an interesting
@@ -1669,36 +1912,34 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 		edgeExts[2][2] = ( absB2A.cz.x + absB2A.cz.y + absB2A.cx.z + absB2A.cy.z ) * 0.5f;
 	}
 
-	for ( int i = 0; i < vv.cornerAFaceBPairs.count; i++ )
+	for ( int v = 0; v < vv.cornerAFaceBPairs.count; v++ )
 	{
-		b3Vec3 centerA = vv.cornerAFaceBPairs.pairs[i].centerA;
-		b3Vec3 centerB = vv.cornerAFaceBPairs.pairs[i].centerB;
+		b3Vec3 centerA = vv.cornerAFaceBPairs.pairs[v].centerA;
+		b3Vec3 centerB = vv.cornerAFaceBPairs.pairs[v].centerB;
 		centerA = transformPointMat( vv.aToBMat, vv.aToBVec, centerA );
-		uint8_t flagsA = vv.cornerAFaceBPairs.pairs[i].flagsA;
-		uint8_t flagsB = vv.cornerAFaceBPairs.pairs[i].flagsB;
+		uint8_t flagsA = vv.cornerAFaceBPairs.pairs[v].flagsA;
+		uint8_t flagsB = vv.cornerAFaceBPairs.pairs[v].flagsB;
 
 		// determine the reference face on B using the flags and centers
 		static uint8_t axisMasks[] = { b3_voxXsMask, b3_voxYsMask, b3_voxZsMask };
 		b3Vec3 d = b3Sub( centerA, centerB );
 
-		int refAxisIndex = ( flagsB & b3_voxXsMask ) != b3_voxXsMask   ? 0
-						   : ( flagsB & b3_voxYsMask ) != b3_voxYsMask ? 1
-																	   : 2;
+		int refAxis = ( flagsB & b3_voxXsMask ) != b3_voxXsMask ? 0 : ( flagsB & b3_voxYsMask ) != b3_voxYsMask ? 1 : 2;
 
-		uint8_t axisMask = axisMasks[refAxisIndex];
-		int refSignIndex = ( flagsB & axisMask ) == 0 ? FLT( d, refAxisIndex ) > 0.0f : ( flagsB & axisMask ) > 4;
+		uint8_t axisMask = axisMasks[refAxis];
+		int refSign = ( flagsB & axisMask ) == 0 ? FLT( d, refAxis ) > 0.0f : ( flagsB & axisMask ) > 4;
 
-		b3Vec3 supportDir = supportDirsBInA[refAxisIndex][refSignIndex];
+		b3Vec3 supportDir = supportDirsBInA[refAxis][refSign];
 		b3Vec3 absDir = b3Abs( supportDir );
 
-		int incAxisIndex = ( absDir.x > absDir.y ) ? ( absDir.x > absDir.z ? 0 : 2 ) : ( absDir.y > absDir.z ? 1 : 2 );
-		int incSignIndex = FLT( supportDir, incAxisIndex ) < 0.0f ? 0 : 1;
+		int incAxis = ( absDir.x > absDir.y ) ? ( absDir.x > absDir.z ? 0 : 2 ) : ( absDir.y > absDir.z ? 1 : 2 );
+		int incSignIndex = FLT( supportDir, incAxis ) < 0.0f ? 0 : 1;
 
-		if ( ( flagsA & axisNeighbors[incAxisIndex][incSignIndex] ) != 0 )
+		if ( ( flagsA & axisNeighbors[incAxis][incSignIndex] ) != 0 )
 			continue;
 
 		b3Vec3 normal = { 0 };
-		FLT( normal, refAxisIndex ) = ( refSignIndex == 0 ) ? -1.0f : 1.0f;
+		FLT( normal, refAxis ) = ( refSign == 0 ) ? -1.0f : 1.0f;
 
 		// prepare the local manifold
 		b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount;
@@ -1706,13 +1947,13 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 		m->points = context->pointBuffer + context->pointCount;
 		m->pointCount = 0;
 
-		int refAltAxis0 = ( refAxisIndex + 1 ) % 3;
-		int refAltAxis1 = ( refAxisIndex + 2 ) % 3;
-		int incAltAxis0 = ( incAxisIndex + 1 ) % 3;
-		int incAltAxis1 = ( incAxisIndex + 2 ) % 3;
+		int refAltAxis0 = ( refAxis + 1 ) % 3;
+		int refAltAxis1 = ( refAxis + 2 ) % 3;
+		int incAltAxis0 = ( incAxis + 1 ) % 3;
+		int incAltAxis1 = ( incAxis + 2 ) % 3;
 		b3Vec3 refFaceCenter = b3Add( centerB, b3MulSV( 0.5f, normal ) );
 		b3Vec3 incFaceCenter =
-			b3Add( centerA, b3MulSV( ( incSignIndex == 0 ? -0.5f : 0.5f ), COLUMN( vv.aToBMat, incAxisIndex ) ) );
+			b3Add( centerA, b3MulSV( ( incSignIndex == 0 ? -0.5f : 0.5f ), COLUMN( vv.aToBMat, incAxis ) ) );
 
 		for ( int i = -1; i <= 1; i += 2 )
 		{
@@ -1733,14 +1974,14 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 					 FLT( corner, refAltAxis1 ) >= FLT( centerB, refAltAxis1 ) + 0.5f )
 					continue;
 
-				float sep = refSignIndex == 0 ? FLT( refFaceCenter, refAxisIndex ) - FLT( corner, refAxisIndex )
-											  : FLT( corner, refAxisIndex ) - FLT( refFaceCenter, refAxisIndex );
+				float sep = refSign == 0 ? FLT( refFaceCenter, refAxis ) - FLT( corner, refAxis )
+										 : FLT( corner, refAxis ) - FLT( refFaceCenter, refAxis );
 
 				if ( sep > vv.specDist )
 					continue;
 
 				b3Vec3 pt = corner;
-				FLT( pt, refAxisIndex ) = ( FLT( pt, refAxisIndex ) + FLT( refFaceCenter, refAxisIndex ) ) * 0.5f;
+				FLT( pt, refAxis ) = ( FLT( pt, refAxis ) + FLT( refFaceCenter, refAxis ) ) * 0.5f;
 
 				// add the corner as a contact point
 				m->points[m->pointCount].point =
@@ -1755,43 +1996,41 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 			context->manifoldCount++;
 	}
 
-	for ( int i = 0; i < vv.cornerBFaceAPairs.count; i++ )
+	for ( int v = 0; v < vv.cornerBFaceAPairs.count; v++ )
 	{
-		b3Vec3 centerA = vv.cornerBFaceAPairs.pairs[i].centerA;
-		b3Vec3 centerB = vv.cornerBFaceAPairs.pairs[i].centerB;
+		b3Vec3 centerA = vv.cornerBFaceAPairs.pairs[v].centerA;
+		b3Vec3 centerB = vv.cornerBFaceAPairs.pairs[v].centerB;
 		centerB = transformPointMat( vv.bToAMat, vv.bToAVec, centerB );
-		uint8_t flagsA = vv.cornerBFaceAPairs.pairs[i].flagsA;
-		uint8_t flagsB = vv.cornerBFaceAPairs.pairs[i].flagsB;
+		uint8_t flagsA = vv.cornerBFaceAPairs.pairs[v].flagsA;
+		uint8_t flagsB = vv.cornerBFaceAPairs.pairs[v].flagsB;
 
 		// determine the reference face on A using the flags and centers
 		b3Vec3 d = b3Sub( centerB, centerA );
 
 		// face voxels only have one axis with exposed faces, find which axis is not enclosed
-		int refAxisIndex = ( flagsA & b3_voxXsMask ) != b3_voxXsMask   ? 0
-						   : ( flagsA & b3_voxYsMask ) != b3_voxYsMask ? 1
-																	   : 2;
+		int refAxis = ( flagsA & b3_voxXsMask ) != b3_voxXsMask ? 0 : ( flagsA & b3_voxYsMask ) != b3_voxYsMask ? 1 : 2;
 
 		// face voxels might have both sides exposed. If so, pick the side pointing towards the other voxel.
 		// If not, pick the side that is exposed according to the flags.
-		uint8_t axisMask = axisMasks[refAxisIndex];
-		int refSignIndex = ( flagsA & axisMask ) == 0 ? FLT( d, refAxisIndex ) > 0.0f : ( flagsA & axisMask ) > 4;
+		uint8_t axisMask = axisMasks[refAxis];
+		int refSign = ( flagsA & axisMask ) == 0 ? FLT( d, refAxis ) > 0.0f : ( flagsA & axisMask ) > 4;
 
 		// get the incident face on B using the reference face
-		b3Vec3 supportDir = supportDirsAInB[refAxisIndex][refSignIndex];
+		b3Vec3 supportDir = supportDirsAInB[refAxis][refSign];
 		b3Vec3 absDir = b3Abs( supportDir );
 
 		// incident axis is the axis with the largest component in supportDir
-		int incAxisIndex = ( absDir.x > absDir.y ) ? ( absDir.x > absDir.z ? 0 : 2 ) : ( absDir.y > absDir.z ? 1 : 2 );
+		int incAxis = ( absDir.x > absDir.y ) ? ( absDir.x > absDir.z ? 0 : 2 ) : ( absDir.y > absDir.z ? 1 : 2 );
 
 		// incident sign is the sign of the support direction along the incident axis
-		int incSignIndex = FLT( supportDir, incAxisIndex ) < 0.0f ? 0 : 1;
+		int incSign = FLT( supportDir, incAxis ) < 0.0f ? 0 : 1;
 
 		// skip if the incident face is blocked by a neighboring voxel
-		if ( ( flagsB & axisNeighbors[incAxisIndex][incSignIndex] ) != 0 )
+		if ( ( flagsB & axisNeighbors[incAxis][incSign] ) != 0 )
 			continue;
 
 		b3Vec3 normal = { 0 };
-		FLT( normal, refAxisIndex ) = ( refSignIndex == 0 ) ? -1.0f : 1.0f;
+		FLT( normal, refAxis ) = ( refSign == 0 ) ? -1.0f : 1.0f;
 
 		// prepare the local manifold
 		b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount;
@@ -1801,13 +2040,13 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 
 		// for each corner of the incident face, cull if nonstructural or outside the reference face
 		// create contact points for the remaining valid corners
-		int refAltAxis0 = ( refAxisIndex + 1 ) % 3;
-		int refAltAxis1 = ( refAxisIndex + 2 ) % 3;
-		int incAltAxis0 = ( incAxisIndex + 1 ) % 3;
-		int incAltAxis1 = ( incAxisIndex + 2 ) % 3;
+		int refAltAxis0 = ( refAxis + 1 ) % 3;
+		int refAltAxis1 = ( refAxis + 2 ) % 3;
+		int incAltAxis0 = ( incAxis + 1 ) % 3;
+		int incAltAxis1 = ( incAxis + 2 ) % 3;
 		b3Vec3 refFaceCenter = b3Add( centerA, b3MulSV( 0.5f, normal ) );
 		b3Vec3 incFaceCenter =
-			b3Add( centerB, b3MulSV( ( incSignIndex == 0 ? -0.5f : 0.5f ), COLUMN( vv.bToAMat, incAxisIndex ) ) );
+			b3Add( centerB, b3MulSV( ( incSign == 0 ? -0.5f : 0.5f ), COLUMN( vv.bToAMat, incAxis ) ) );
 
 		for ( int i = -1; i <= 1; i += 2 )
 		{
@@ -1828,14 +2067,14 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 					 FLT( corner, refAltAxis1 ) >= FLT( centerA, refAltAxis1 ) + 0.5f )
 					continue;
 
-				float sep = refSignIndex == 0 ? FLT( refFaceCenter, refAxisIndex ) - FLT( corner, refAxisIndex )
-											  : FLT( corner, refAxisIndex ) - FLT( refFaceCenter, refAxisIndex );
+				float sep = refSign == 0 ? FLT( refFaceCenter, refAxis ) - FLT( corner, refAxis )
+										 : FLT( corner, refAxis ) - FLT( refFaceCenter, refAxis );
 
 				if ( sep > vv.specDist )
 					continue;
 
 				b3Vec3 pt = corner;
-				FLT( pt, refAxisIndex ) = ( FLT( pt, refAxisIndex ) + FLT( refFaceCenter, refAxisIndex ) ) * 0.5f;
+				FLT( pt, refAxis ) = ( FLT( pt, refAxis ) + FLT( refFaceCenter, refAxis ) ) * 0.5f;
 
 				// add the corner as a contact point
 				m->points[m->pointCount].point = b3MulSV( context->voxelsA.scale, pt );
@@ -1849,19 +2088,19 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 			context->manifoldCount++;
 	}
 
-	for ( int i = 0; i < vv.edgePairs.count; i++ )
+	for ( int v = 0; v < vv.edgePairs.count; v++ )
 	{
 		// used to determine if two edges on the same voxel are close to the same distance
 		// from the opposing voxel's edge, in which case we break ties using the voxel flags
 		static const float edgeEpsilon = 0.005f;
 
-		b3Vec3 centerA = vv.edgePairs.pairs[i].centerA;
-		b3Vec3 centerB = vv.edgePairs.pairs[i].centerB;
-		centerB = transformPointMat( vv.bToAMat, vv.bToAVec, centerB );
-		uint8_t flagsA = vv.edgePairs.pairs[i].flagsA;
-		uint8_t flagsB = vv.edgePairs.pairs[i].flagsB;
+		b3Vec3 centerA = vv.edgePairs.pairs[v].centerA;
+		b3Vec3 centerB = vv.edgePairs.pairs[v].centerB;
+		b3Vec3 centerBInA = transformPointMat( vv.bToAMat, vv.bToAVec, centerB );
+		uint8_t flagsA = vv.edgePairs.pairs[v].flagsA;
+		uint8_t flagsB = vv.edgePairs.pairs[v].flagsB;
 
-		b3Vec3 d = b3Sub( centerB, centerA );
+		b3Vec3 d = b3Sub( centerBInA, centerA );
 		int axisA = countr_zero_32( flagsA & ( flagsA >> 3 ) );
 		int axisB = countr_zero_32( flagsB & ( flagsB >> 3 ) );
 
@@ -1894,15 +2133,15 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 						  ? ( FLT( normal, altAxisA1 ) >= 0.0f ? 0.5f : -0.5f )
 						  : ( flagsA & ( 1 << altAxisA1 ) ? -0.5f : 0.5f );
 
-		b3Vec3 pA = centerA;
-		FLT( pA, altAxisA0 ) += altA0;
-		FLT( pA, altAxisA1 ) += altA1;
-		FLT( pA, axisA ) += -0.5;
-
 		// check that the selected edge is a structural edge
 		uint32_t edgeNeighborsA = axisNeighbors[altAxisA0][altA0 >= 0.0f] | axisNeighbors[altAxisA1][altA1 >= 0.0f];
 		if ( ( flagsA & edgeNeighborsA ) != 0 )
 			continue;
+
+		b3Vec3 pA = centerA;
+		FLT( pA, altAxisA0 ) += altA0;
+		FLT( pA, altAxisA1 ) += altA1;
+		FLT( pA, axisA ) += -0.5;
 
 		// form pB in local space
 		b3Vec3 negNormal = b3Neg( b3MulMV( vv.aToBMat, normal ) );
@@ -1914,15 +2153,15 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 						  ? ( FLT( negNormal, altAxisB1 ) >= 0.0f ? 0.5f : -0.5f )
 						  : ( flagsB & ( 1 << altAxisB1 ) ? -0.5f : 0.5f );
 
-		b3Vec3 pB = vv.edgePairs.pairs[i].centerB;
-		FLT( pB, altAxisB0 ) += altB0;
-		FLT( pB, altAxisB1 ) += altB1;
-		FLT( pB, axisB ) += -0.5;
-
 		// check that the selected edge is a structural edge
 		uint32_t edgeNeighborsB = axisNeighbors[altAxisB0][altB0 >= 0.0f] | axisNeighbors[altAxisB1][altB1 >= 0.0f];
 		if ( ( flagsB & edgeNeighborsB ) != 0 )
 			continue;
+
+		b3Vec3 pB = centerB;
+		FLT( pB, altAxisB0 ) += altB0;
+		FLT( pB, altAxisB1 ) += altB1;
+		FLT( pB, axisB ) += -0.5;
 
 		// transform pB to A's local space
 		pB = transformPointMat( vv.bToAMat, vv.bToAVec, pB );
@@ -1955,32 +2194,115 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 		m->pointCount = 1;
 	}
 
-	for ( int i = 0; i < vv.fullPairs.count; i++ )
+	for ( int v = 0; v < vv.fullPairs.count; v++ )
 	{
-		// TMP: sphere-sphere collision for now
+		b3Vec3 centerA = vv.fullPairs.pairs[v].centerA;
+		b3Vec3 centerB = vv.fullPairs.pairs[v].centerB;
+		b3Vec3 centerAInB = transformPointMat( vv.aToBMat, vv.aToBVec, centerA );
+		b3Vec3 centerBInA = transformPointMat( vv.bToAMat, vv.bToAVec, centerB );
+		uint8_t flagsA = vv.fullPairs.pairs[v].flagsA;
+		uint8_t flagsB = vv.fullPairs.pairs[v].flagsB;
+		b3Vec3 extentsAInB = vv.extentsAInB[0];
+		b3Vec3 extentsBInA = vv.extentsBInA[0];
+		b3Vec3 d = b3Sub( centerBInA, centerA );
+		b3Vec3 dInB = b3Sub( centerAInB, centerB );
 
-		b3Vec3 centerA = vv.fullPairs.pairs[i].centerA;
-		b3Vec3 centerB = vv.fullPairs.pairs[i].centerB;
-		centerB = transformPointMat( vv.bToAMat, vv.bToAVec, centerB );
+		// perform SAT tests for voxel-voxel. These tests are stricter than the tree-intersection as we use
+		// the flags to determine which axes should use speculative distance (if neighbor, no speculative distance)
+		// We need to get best separation and feature axis for MTV anyway.
 
-		float combinedRadius = 1.0f;
-		float maxDist = combinedRadius + vv.specDist;
+		// SAT test for A's faces against B
+		float bestSepA = -FLT_MAX;
+		int bestAxisA = -1;
+		int bestSignA = -1;
+		if ( voxVoxFaceSAT( extentsBInA, d, flagsA, vv.specDist, &bestSepA, &bestAxisA, &bestSignA ) )
+			continue;
 
-		b3Vec3 diff = b3Sub( centerB, centerA );
-		float distSqr = b3Dot( diff, diff );
+		// SAT test for B's faces against A
+		float bestSepB = -FLT_MAX;
+		int bestAxisB = -1;
+		int bestSignB = -1;
+		if ( voxVoxFaceSAT( extentsAInB, dInB, flagsB, vv.specDist, &bestSepB, &bestAxisB, &bestSignB ) )
+			continue;
 
-		if ( distSqr <= maxDist * maxDist )
+		// SAT test for edge-edge axes against each other
+		if ( voxVoxEdgeSAT( edgeExts, vv.bToAMat, d, vv.specDist ) )
+			continue;
+
+		if ( bestSepA > bestSepB )
 		{
-			b3Vec3 pt = b3Add( centerA, b3MulSV( 0.5f, diff ) );
-			float sep = sqrtf( distSqr ) - combinedRadius;
+			// get the incident face on B using the reference face
+			b3Vec3 supportDir = supportDirsAInB[bestAxisA][bestSignA];
+			b3Vec3 outPoints[B3_MAX_CLIP_POINTS];
+			int outCount =
+				voxVoxClipPoly( centerA, bestAxisA, flagsA, centerBInA, flagsB, vv.bToAMat, supportDir, outPoints );
 
+			if ( outCount == 0 ) {
+				b3Log( "No points survived clipping for voxel-voxel collision, axisA." );
+				continue;
+			}
+
+			// prepare the local manifold
 			b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount++;
-			m->normal = b3MulSV( 1.0f / distSqr, diff );
-			m->points = context->pointBuffer + context->pointCount++;
+			m->normal = (b3Vec3){ 0 };
+			FLT( m->normal, bestAxisA ) = bestSignA == 1 ? 1.0f : -1.0f;
+			m->points = context->pointBuffer + context->pointCount;
+			m->pointCount = 0;
 
-			m->points[0].point = b3MulSV( context->voxelsA.scale, pt );
-			m->points[0].separation = sep * context->voxelsA.scale;
-			m->pointCount = 1;
+			// add contacts for each point that survived clipping
+			for ( int i = 0; i < outCount; i++ )
+			{
+				b3Vec3 pt = outPoints[i];
+				float vhit = FLT( pt, bestAxisA );
+				float vvox = FLT( centerA, bestAxisA ) + ( bestSignA == 1 ? 0.5f : -0.5f );
+				float sep = bestSignA == 1 ? vhit - vvox : vvox - vhit;
+				FLT( pt, bestAxisA ) = ( vhit + vvox ) * 0.5f;
+
+				m->points[m->pointCount].point = b3MulSV( context->voxelsA.scale, pt );
+				m->points[m->pointCount].separation = sep * context->voxelsA.scale;
+				m->pointCount++;
+				context->pointCount++;
+			}
+		}
+		else if ( bestAxisB >= 0 )
+		{
+			// get the incident face on A using the reference face
+			b3Vec3 supportDir = supportDirsBInA[bestAxisB][bestSignB];
+			b3Vec3 outPoints[B3_MAX_CLIP_POINTS];
+			int outCount =
+				voxVoxClipPoly( centerB, bestAxisB, flagsB, centerAInB, flagsA, vv.aToBMat, supportDir, outPoints );
+
+			if ( outCount == 0 )
+			{
+				b3Log( "No points survived clipping for voxel-voxel collision, axisB." );
+				continue;
+			}
+
+			// prepare the local manifold
+			b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount++;
+			m->normal = supportDir;
+			m->points = context->pointBuffer + context->pointCount;
+			m->pointCount = 0;
+
+			// add contacts for each point that survived clipping
+			for ( int i = 0; i < outCount; i++ )
+			{
+				b3Vec3 pt = outPoints[i];
+				float vhit = FLT( pt, bestAxisB );
+				float vvox = FLT( centerB, bestAxisB ) + ( bestSignB == 1 ? 0.5f : -0.5f );
+				float sep = bestSignB == 1 ? vhit - vvox : vvox - vhit;
+				FLT( pt, bestAxisB ) = ( vhit + vvox ) * 0.5f;
+				pt = transformPointMat( vv.bToAMat, vv.bToAVec, pt );
+
+				m->points[m->pointCount].point = b3MulSV( context->voxelsA.scale, pt );
+				m->points[m->pointCount].separation = sep * context->voxelsA.scale;
+				m->pointCount++;
+				context->pointCount++;
+			}
+		}
+		else
+		{
+			b3Log( "No valid clipping axis found for voxel-voxel collision." );
 		}
 	}
 
