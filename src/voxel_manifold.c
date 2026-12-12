@@ -1781,27 +1781,20 @@ static inline int voxVoxClipPoly( b3Vec3 refCenter, int refAxis, uint32_t refFla
 	}
 
 	// cull points outside the non-clipping axes
+	bool cull[B3_MAX_CLIP_POINTS] = { 0 };
 	for ( int i = 0; i < nonClippingCount; i++ )
 	{
 		int axis = nonClippingAxes[i][0];
 		int sign = nonClippingAxes[i][1];
 		float edge = FLT( refCenter, axis ) + ( sign == 1 ? 0.5f : -0.5f );
 
-		int out = 0;
 		for ( int j = 0; j < srcPolyCount; j++ )
 		{
 			float p = FLT( srcPoly[j], axis );
 			float sep = sign == 1 ? p - edge : edge - p;
 			bool in = sign == 1 ? sep < 0.0f : sep <= 0.0f;
-			if ( in )
-			{
-				srcPoly[out] = srcPoly[j];
-				srcEdges[out] = srcEdges[j];
-				out++;
-			}
+			cull[j] = cull[j] || !in;
 		}
-
-		srcPolyCount = out;
 	}
 
 	// return points that survived clipping
@@ -1811,7 +1804,7 @@ static inline int voxVoxClipPoly( b3Vec3 refCenter, int refAxis, uint32_t refFla
 		// if the point lies along a non-structural edge, cull it
 		int incomingEdge = srcEdges[j];
 		int outgoingEdge = srcEdges[i];
-		if ( !edgeCanCollide[incomingEdge] || !edgeCanCollide[outgoingEdge] )
+		if ( !edgeCanCollide[incomingEdge] || !edgeCanCollide[outgoingEdge] || cull[i] )
 			continue;
 
 		outPoints[outCount++] = srcPoly[i];
@@ -2237,11 +2230,6 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 			int outCount =
 				voxVoxClipPoly( centerA, bestAxisA, flagsA, centerBInA, flagsB, vv.bToAMat, supportDir, outPoints );
 
-			if ( outCount == 0 ) {
-				b3Log( "No points survived clipping for voxel-voxel collision, axisA." );
-				continue;
-			}
-
 			// prepare the local manifold
 			b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount++;
 			m->normal = (b3Vec3){ 0 };
@@ -2272,12 +2260,6 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 			int outCount =
 				voxVoxClipPoly( centerB, bestAxisB, flagsB, centerAInB, flagsA, vv.aToBMat, supportDir, outPoints );
 
-			if ( outCount == 0 )
-			{
-				b3Log( "No points survived clipping for voxel-voxel collision, axisB." );
-				continue;
-			}
-
 			// prepare the local manifold
 			b3LocalManifold* m = context->manifoldBuffer + context->manifoldCount++;
 			m->normal = supportDir;
@@ -2299,10 +2281,6 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 				m->pointCount++;
 				context->pointCount++;
 			}
-		}
-		else
-		{
-			b3Log( "No valid clipping axis found for voxel-voxel collision." );
 		}
 	}
 

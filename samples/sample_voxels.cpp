@@ -721,7 +721,7 @@ public:
 		bodyDef.position = b3ToPos( b3Sub( { 0.0f, 3.0f, 0.0f }, getVoxelCentroid( m_voxelsBox, 0.1f ) ) );
 		bodyDef.rotation = b3Quat_identity;
 		b3BodyId cubeBody2 = b3CreateBody( m_worldId, &bodyDef );
-		// b3CreateVoxelShape( cubeBody2, &shapeDef, m_voxelsBox, 0.1f );
+		b3CreateVoxelShape( cubeBody2, &shapeDef, m_voxelsBox, 0.1f );
 
 		m_voxelsTorus = createVoxelTorus( 10.0f, 6.0f );
 		bodyDef.type = b3BodyType::b3_staticBody;
@@ -736,7 +736,7 @@ public:
 		bodyDef.position = b3ToPos( b3Sub( { 10.0f, 3.0f, 0.0f }, getVoxelCentroid( m_voxelsBox, 0.1f ) ) );
 		bodyDef.rotation = b3Quat_identity;
 		b3BodyId cubeBody3 = b3CreateBody( m_worldId, &bodyDef );
-		// b3CreateVoxelShape( cubeBody3, &shapeDef, m_voxelsBox, 0.1f );
+		b3CreateVoxelShape( cubeBody3, &shapeDef, m_voxelsBox, 0.1f );
 	}
 
 	~VoxelVoxelCollision() override
