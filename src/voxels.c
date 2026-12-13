@@ -233,7 +233,10 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 	uint64_t lastCode = def->voxels[0].encoded;
 	b3Uint3 lastPos = { b3DecodeVoxelX( lastCode ), b3DecodeVoxelY( lastCode ), b3DecodeVoxelZ( lastCode ) };
 	b3SetVoxelInBitmap( &bitmap, lastPos.x, lastPos.y, lastPos.z );
-	b3AABB bounds = (b3AABB){ { lastPos.x, lastPos.y, lastPos.z }, { lastPos.x + 1, lastPos.y + 1, lastPos.z + 1 } };
+	b3AABB bounds = (b3AABB){
+		{ (float)lastPos.x, (float)lastPos.y, (float)lastPos.z },
+		{ (float)( lastPos.x + 1 ), (float)( lastPos.y + 1 ), (float)( lastPos.z + 1 ) },
+	};
 	for ( int i = 1; i < def->voxelCount; i++ )
 	{
 		uint64_t code = def->voxels[i].encoded;

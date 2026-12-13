@@ -1385,12 +1385,12 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 		{ NULL, &context->cornerBFaceAPairs, NULL, NULL },
 	};
 
-	b3Vec3 centerA = { (float)nodeA.pos.x + 2.0f, (float)nodeA.pos.y + 2.0f, (float)nodeA.pos.z + 2.0f };
-	b3Vec3 centerInB = transformPointMat( context->aToBMat, context->aToBVec, centerA );
-	b3Vec3 extentsInB = context->extentsAInB[1];
-	b3Vec3 minInB = b3Sub( b3Sub( centerInB, extentsInB ), b3Vec3Of( context->specDist ) );
-	b3Vec3 maxInB = b3Add( b3Add( centerInB, extentsInB ), b3Vec3Of( context->specDist ) );
-	b3AABB aabbInB = computeVoxelBounds( context->voxelsB, minInB, maxInB );
+	b3Vec3 nodeCenterA = { (float)nodeA.pos.x + 2.0f, (float)nodeA.pos.y + 2.0f, (float)nodeA.pos.z + 2.0f };
+	b3Vec3 nodeCenterInB = transformPointMat( context->aToBMat, context->aToBVec, nodeCenterA );
+	b3Vec3 nodeExtentsInB = context->extentsAInB[1];
+	b3Vec3 nodeMinInB = b3Sub( b3Sub( nodeCenterInB, nodeExtentsInB ), b3Vec3Of( context->specDist ) );
+	b3Vec3 nodeMaxInB = b3Add( b3Add( nodeCenterInB, nodeExtentsInB ), b3Vec3Of( context->specDist ) );
+	b3AABB aabbInB = computeVoxelBounds( context->voxelsB, nodeMinInB, nodeMaxInB );
 
 	b3Uint3 lowerInB = { (uint32_t)aabbInB.lowerBound.x, (uint32_t)aabbInB.lowerBound.y,
 						 (uint32_t)aabbInB.lowerBound.z };
@@ -1453,7 +1453,7 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 			};
 			b3Vec3 centerA = b3Add( vMinA, b3Vec3Of( 0.5f ) );
 			b3Vec3 centerAInB = transformPointMat( context->aToBMat, context->aToBVec, centerA );
-			extentsInB = context->extentsAInB[0];
+			b3Vec3 extentsInB = context->extentsAInB[0];
 			b3Vec3 minInB = b3Sub( b3Sub( centerAInB, extentsInB ), b3Vec3Of( context->specDist ) );
 			b3Vec3 maxInB = b3Add( b3Add( centerAInB, extentsInB ), b3Vec3Of( context->specDist ) );
 			if ( minInB.x >= centerB.x + 0.5f || maxInB.x <= centerB.x - 0.5f || minInB.y >= centerB.y + 0.5f ||
@@ -1898,7 +1898,6 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 		uint8_t flagsB = vv.cornerAFaceBPairs.pairs[v].flagsB;
 
 		// determine the reference face on B using the flags and centers
-		static uint8_t axisMasks[] = { b3_voxXsMask, b3_voxYsMask, b3_voxZsMask };
 		b3Vec3 d = b3Sub( centerA, centerB );
 
 		int refAxis = ( flagsB & b3_voxXsMask ) != b3_voxXsMask ? 0 : ( flagsB & b3_voxYsMask ) != b3_voxYsMask ? 1 : 2;
