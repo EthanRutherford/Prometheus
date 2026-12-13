@@ -818,7 +818,6 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 		}
 
 		// check hull face normals against voxel vertices, skip voxel if separated
-		// TODO: can we skip this for edge voxels, by the same logic we use on face voxels?
 		float bestSepB = -FLT_MAX;
 		int bestFaceIndexB = -1;
 		if ( hullFacesVsVoxSAT( vcInB, voxSupportDirs, voxSupportOffsets, flags, hullPlanes, hullB->faceCount,

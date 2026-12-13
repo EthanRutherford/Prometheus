@@ -211,6 +211,11 @@ static inline bool b3IsConvexVertex( const b3Shape* shape, int triangleIndex, in
 
 bool b3IsValidMesh( const b3MeshData* meshData );
 
+// Voxels
+
+b3AABB b3ComputeSweptVoxelAABB( const b3Voxels* shape, b3Transform xf1, b3Transform xf2 );
+float b3ComputeVoxelProjectedArea( const b3Voxels* shape, b3Vec3 direction );
+
 static inline bool b3ShouldShapesCollide( b3Filter filterA, b3Filter filterB )
 {
 	if ( filterA.groupIndex == filterB.groupIndex && filterA.groupIndex != 0 )

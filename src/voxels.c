@@ -155,6 +155,15 @@ bool b3IsVoxelInBitmap( const b3VoxelBitmap* bitmap, uint32_t x, uint32_t y, uin
 	return ( bitmap->bits[chunkIndex] & ( 1ull << bitOffset ) ) != 0;
 }
 
+static int countBits( const b3VoxelBitmap* bitmap )
+{
+	int count = 0;
+	for ( int i = 0; i < bitmap->chunkCount; ++i )
+		count += popcount_64( bitmap->bits[i] );
+
+	return count;
+}
+
 /// Voxel helper functions
 
 B3_INLINE bool hasChild( uint64_t occupancy, uint32_t bitIndex )
@@ -228,8 +237,11 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 	for ( int i = 0; i < nodeCount; i++ )
 		countByLayer[i] = 1;
 
-	b3VoxelBitmap bitmap =
-		b3CreateVoxelBitmap( (b3AABB){ b3Vec3Of( 0 ), b3Vec3Of( (float)( 4 << ( treeHeight * 2 ) ) ) } );
+	float maxWidth = (float)( 4 << ( treeHeight * 2 ) );
+	b3VoxelBitmap bitmap = b3CreateVoxelBitmap( (b3AABB){ b3Vec3Of( 0 ), b3Vec3Of( maxWidth ) } );
+	b3VoxelBitmap xProj = b3CreateVoxelBitmap( (b3AABB){ b3Vec3Of( 0 ), (b3Vec3){ 1, maxWidth, maxWidth } } );
+	b3VoxelBitmap yProj = b3CreateVoxelBitmap( (b3AABB){ b3Vec3Of( 0 ), (b3Vec3){ maxWidth, 1, maxWidth } } );
+	b3VoxelBitmap zProj = b3CreateVoxelBitmap( (b3AABB){ b3Vec3Of( 0 ), (b3Vec3){ maxWidth, maxWidth, 1 } } );
 	uint64_t lastCode = def->voxels[0].encoded;
 	b3Uint3 lastPos = { b3DecodeVoxelX( lastCode ), b3DecodeVoxelY( lastCode ), b3DecodeVoxelZ( lastCode ) };
 	b3SetVoxelInBitmap( &bitmap, lastPos.x, lastPos.y, lastPos.z );
@@ -257,12 +269,20 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 		bounds.upperBound = b3Max( bounds.upperBound, b3Add( voxelPos, b3Vec3Of( 1.0f ) ) );
 
 		// mark the voxel in the bitmap, so we can later use it to classify voxels
-		b3SetVoxelInBitmap( &bitmap, b3DecodeVoxelX( code ), b3DecodeVoxelY( code ), b3DecodeVoxelZ( code ) );
+		b3SetVoxelInBitmap( &bitmap, x, y, z );
+		b3SetVoxelInBitmap( &xProj, 0, y, z );
+		b3SetVoxelInBitmap( &yProj, x, 0, z );
+		b3SetVoxelInBitmap( &zProj, x, y, 0 );
 
 		// increment the count of nodes per layer affected
 		for ( int layer = 0; layer < newCount; layer++ )
 			countByLayer[layer]++;
 	}
+
+	// count the number of occupied voxels in each projection
+	int xProjCount = countBits( &xProj );
+	int yProjCount = countBits( &yProj );
+	int zProjCount = countBits( &zProj );
 
 	// STAGE 2: allocate the voxel data and fill in the header information.
 	// with the node count computed, we can now compute the total byte count and allocate the voxel data.
@@ -283,6 +303,7 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 	voxels->version = B3_VOXEL_VERSION;
 	voxels->byteCount = (uint32_t)byteCount;
 	voxels->bounds = bounds;
+	voxels->projectedArea = (b3Vec3){ (float)xProjCount, (float)yProjCount, (float)zProjCount };
 	voxels->treeHeight = treeHeight;
 	voxels->nodeOffset = (uint32_t)nodeOffset;
 	voxels->nodeCount = (uint32_t)nodeCount;
@@ -485,6 +506,13 @@ b3AABB b3ComputeVoxelAABB( const b3Voxels* shape, b3Transform transform )
 	return b3AABB_Transform( transform, bounds );
 }
 
+b3AABB b3ComputeSweptVoxelAABB( const b3Voxels* shape, b3Transform xf1, b3Transform xf2 )
+{
+	b3AABB aabb1 = b3ComputeVoxelAABB( shape, xf1 );
+	b3AABB aabb2 = b3ComputeVoxelAABB( shape, xf2 );
+	return b3AABB_Union( aabb1, aabb2 );
+}
+
 /// Voxel shape intersection tests
 
 bool b3OverlapVoxels( const b3Voxels* shape, b3Transform shapeTransform, const b3ShapeProxy* proxy )
@@ -673,6 +701,19 @@ int b3CollideMoverAndVoxels( b3PlaneResult* results, int capacity, const b3Voxel
 	B3_UNUSED( mover );
 	b3Log( "b3CollideMoverAndVoxels: not implemented\n" );
 	return 0;
+}
+
+float b3ComputeVoxelProjectedArea( const b3Voxels* shape, b3Vec3 direction )
+{
+	b3Vec3 scaledProjections = b3MulSV( shape->scale * shape->scale, shape->data->projectedArea );
+
+	// elipsoid approximation. Computing the full projected surface area of the voxel grid
+	// would be far too expensive to run in real-time, so we approximate it by interpolating
+	// between the projected areas along each axis.
+	float x = scaledProjections.x * direction.x;
+	float y = scaledProjections.y * direction.y;
+	float z = scaledProjections.z * direction.z;
+	return sqrtf( x * x + y * y + z * z );
 }
 
 // Voxel iterators

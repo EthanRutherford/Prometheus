@@ -3009,6 +3009,9 @@ typedef struct b3VoxelData
 	/// The local axis-aligned bounding box of the voxel volume.
 	b3AABB bounds;
 
+	/// Projected area of the voxel volume along the three principal axes.
+	b3Vec3 projectedArea;
+
 	/// The height of the bounding volume hierarchy.
 	uint32_t treeHeight;
 

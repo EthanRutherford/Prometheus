@@ -707,9 +707,7 @@ b3AABB b3ComputeSweptShapeAABB( const b3Shape* shape, const b3Sweep* sweep, floa
 			return b3ComputeSweptSphereAABB( &shape->sphere, xf1, xf2 );
 
 		case b3_voxelShape:
-			// TODO: figure this out.
-			printf( "called b3ComputeSweptShapeAABB for voxel shape, returning empty AABB\n" );
-			return (b3AABB){ xf1.p, xf1.p };
+			return b3ComputeSweptVoxelAABB( &shape->voxels, xf1, xf2 );
 
 		default:
 			B3_ASSERT( false );
@@ -799,9 +797,7 @@ float b3GetShapeProjectedArea( const b3Shape* shape, b3Vec3 planeNormal )
 			return B3_PI * shape->sphere.radius * shape->sphere.radius;
 
 		case b3_voxelShape:
-			// TODO: determine if I need to implement this, and how
-			printf( "called b3GetShapeProjectedArea for voxel shape, returning 0.0f\n" );
-			return 0.0f;
+			return b3ComputeVoxelProjectedArea( &shape->voxels, planeNormal );
 
 		default:
 			return 0.0f;
