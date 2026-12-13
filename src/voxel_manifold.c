@@ -1109,7 +1109,7 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 				m->pointCount++;
 				context->pointCount++;
 
-				clipSep = b3MinFloat( clipSep, m->points[m->pointCount].separation );
+				clipSep = b3MaxFloat( clipSep, m->points[m->pointCount].separation );
 			}
 
 			if ( m->pointCount > 0 )
@@ -1252,7 +1252,7 @@ static void collideVoxHull( VoxCollideContext* context, b3Transform bToA, b3Aren
 				m->pointCount++;
 				context->pointCount++;
 
-				clipSep = b3MinFloat( clipSep, m->points[m->pointCount].separation );
+				clipSep = b3MaxFloat( clipSep, m->points[m->pointCount].separation );
 			}
 
 			if ( m->pointCount > 0 )
@@ -2278,6 +2278,47 @@ typedef struct VoxCluster
 	int count;
 } VoxCluster;
 
+static void reduceVoxelCluster( VoxCluster* cluster, b3Arena arena )
+{
+	// clustered voxel manifolds can sometimes result in some contact points being much deeper than others,
+	// and the standard b3ReduceCluster will cull them if they are not the most exterior points of the manifold.
+	// for this reason, before the standard reducer, we cull points that are more separated than 1 std deviation from
+	// the mean separation (but no culling for points deeper than the mean). This should ensure the normal cluster
+	// reduction is still applied when points are mostly aligned along the same plane.
+	if ( cluster->count > 4 )
+	{
+		float avgSep = 0.0f;
+		for ( int i = 0; i < cluster->count; i++ )
+		{
+			avgSep += cluster->points[i].separation;
+		}
+
+		avgSep /= cluster->count;
+
+		float variance = 0.0f;
+		for ( int i = 0; i < cluster->count; i++ )
+		{
+			float diff = cluster->points[i].separation - avgSep;
+			variance += diff * diff;
+		}
+		variance /= cluster->count;
+
+		int outCount = 0;
+		float threshold = avgSep + sqrtf( variance );
+		for ( int i = 0; i < cluster->count; i++ )
+		{
+			if ( cluster->points[i].separation < threshold )
+			{
+				cluster->points[outCount++] = cluster->points[i];
+			}
+		}
+
+		cluster->count = outCount;
+	}
+
+	cluster->count = b3ReduceCluster( cluster->points, cluster->count, cluster->normal, arena );
+}
+
 bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contact, const b3Shape* shapeA,
 							  const b3WorldTransform* transformA, const b3Shape* shapeB,
 							  const b3WorldTransform* transformB, const b3Arena* parentArena )
@@ -2287,7 +2328,7 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 			   shapeB->type == b3_hullShape );
 	B3_UNUSED( workerIndex );
 
-	uint64_t ticks = b3GetTicks();
+	// uint64_t ticks = b3GetTicks();
 
 	b3WorldTransform xfA = *transformA;
 	b3WorldTransform xfB = *transformB;
@@ -2338,7 +2379,7 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 		return false;
 	}
 
-	float collideMs = b3GetMilliseconds( ticks );
+	// float collideMs = b3GetMilliseconds( ticks );
 
 	// Cluster the manifolds by normal direction.
 	const float clusterThreshold = 0.996f;
@@ -2498,8 +2539,7 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 	// Reduce clusters
 	for ( int i = 0; i < clusterCount; i++ )
 	{
-		VoxCluster* cluster = clusters + i;
-		cluster->count = b3ReduceCluster( cluster->points, cluster->count, cluster->normal, arena );
+		reduceVoxelCluster( clusters + i, arena );
 	}
 
 	// Make a temporary copy of previous manifolds
@@ -2694,10 +2734,10 @@ bool b3ComputeVoxelManifolds( b3World* world, int workerIndex, b3Contact* contac
 	b3Vec3 tangentVelocityB = b3RotateVector( xfB.q, materialB->tangentVelocity );
 	contact->tangentVelocity = b3Sub( tangentVelocityA, tangentVelocityB );
 
-	float ms = b3GetMilliseconds( ticks );
-	b3Log( "Tree intersection took %f ms, obb collide took %f ms", isectMs, collMs - isectMs );
-	b3Log( "voxel collision: collide took %f ms, post-collide took %f ms", collideMs, ms - collideMs );
-	b3Log( "contact count: %d", context.pointCount );
+	// float ms = b3GetMilliseconds( ticks );
+	// b3Log( "Tree intersection took %f ms, obb collide took %f ms", isectMs, collMs - isectMs );
+	// b3Log( "voxel collision: collide took %f ms, post-collide took %f ms", collideMs, ms - collideMs );
+	// b3Log( "contact count: %d", context.pointCount );
 
 	return true;
 }

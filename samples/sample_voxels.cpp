@@ -138,6 +138,118 @@ b3VoxelData* createBoxy()
 	return b3CreateVoxels( &voxelsDef );
 }
 
+b3VoxelData* createTetrisO()
+{
+	b3VoxelDef voxels[4] = {
+		{ b3EncodeVoxel( 0, 0, 0 ), 0 },
+		{ b3EncodeVoxel( 1, 0, 0 ), 0 },
+		{ b3EncodeVoxel( 0, 1, 0 ), 0 },
+		{ b3EncodeVoxel( 1, 1, 0 ), 0 },
+	};
+
+	b3VoxelsDef voxelsDef = {};
+	voxelsDef.voxelCount = 4;
+	voxelsDef.voxels = voxels;
+	auto result = b3CreateVoxels( &voxelsDef );
+	return result;
+}
+
+b3VoxelData* createTetrisI()
+{
+	b3VoxelDef voxels[4] = {
+		{ b3EncodeVoxel( 0, 0, 0 ), 0 },
+		{ b3EncodeVoxel( 0, 1, 0 ), 0 },
+		{ b3EncodeVoxel( 0, 2, 0 ), 0 },
+		{ b3EncodeVoxel( 0, 3, 0 ), 0 },
+	};
+
+	b3VoxelsDef voxelsDef = {};
+	voxelsDef.voxelCount = 4;
+	voxelsDef.voxels = voxels;
+	auto result = b3CreateVoxels( &voxelsDef );
+	return result;
+};
+
+b3VoxelData* createTetrisS()
+{
+	b3VoxelDef voxels[4] = {
+		{ b3EncodeVoxel( 0, 0, 0 ), 0 },
+		{ b3EncodeVoxel( 1, 0, 0 ), 0 },
+		{ b3EncodeVoxel( 1, 1, 0 ), 0 },
+		{ b3EncodeVoxel( 2, 1, 0 ), 0 },
+	};
+
+	b3VoxelsDef voxelsDef = {};
+	voxelsDef.voxelCount = 4;
+	voxelsDef.voxels = voxels;
+	auto result = b3CreateVoxels( &voxelsDef );
+	return result;
+}
+
+b3VoxelData* createTetrisZ()
+{
+	b3VoxelDef voxels[4] = {
+		{ b3EncodeVoxel( 0, 1, 0 ), 0 },
+		{ b3EncodeVoxel( 1, 1, 0 ), 0 },
+		{ b3EncodeVoxel( 1, 0, 0 ), 0 },
+		{ b3EncodeVoxel( 2, 0, 0 ), 0 },
+	};
+
+	b3VoxelsDef voxelsDef = {};
+	voxelsDef.voxelCount = 4;
+	voxelsDef.voxels = voxels;
+	auto result = b3CreateVoxels( &voxelsDef );
+	return result;
+}
+
+b3VoxelData* createTetrisL()
+{
+	b3VoxelDef voxels[4] = {
+		{ b3EncodeVoxel( 0, 0, 0 ), 0 },
+		{ b3EncodeVoxel( 0, 1, 0 ), 0 },
+		{ b3EncodeVoxel( 0, 2, 0 ), 0 },
+		{ b3EncodeVoxel( 1, 0, 0 ), 0 },
+	};
+
+	b3VoxelsDef voxelsDef = {};
+	voxelsDef.voxelCount = 4;
+	voxelsDef.voxels = voxels;
+	auto result = b3CreateVoxels( &voxelsDef );
+	return result;
+}
+
+b3VoxelData* createTetrisJ()
+{
+	b3VoxelDef voxels[4] = {
+		{ b3EncodeVoxel( 0, 0, 0 ), 0 },
+		{ b3EncodeVoxel( 1, 0, 0 ), 0 },
+		{ b3EncodeVoxel( 1, 1, 0 ), 0 },
+		{ b3EncodeVoxel( 1, 2, 0 ), 0 },
+	};
+
+	b3VoxelsDef voxelsDef = {};
+	voxelsDef.voxelCount = 4;
+	voxelsDef.voxels = voxels;
+	auto result = b3CreateVoxels( &voxelsDef );
+	return result;
+}
+
+b3VoxelData* createTetrisT()
+{
+	b3VoxelDef voxels[4] = {
+		{ b3EncodeVoxel( 0, 1, 0 ), 0 },
+		{ b3EncodeVoxel( 1, 0, 0 ), 0 },
+		{ b3EncodeVoxel( 1, 1, 0 ), 0 },
+		{ b3EncodeVoxel( 2, 1, 0 ), 0 },
+	};
+
+	b3VoxelsDef voxelsDef = {};
+	voxelsDef.voxelCount = 4;
+	voxelsDef.voxels = voxels;
+	auto result = b3CreateVoxels( &voxelsDef );
+	return result;
+}
+
 b3VoxelData* createVoxelSphere( float radius )
 {
 	// reserve enough space for the maximum number of voxels in a sphere of the given radius
@@ -252,7 +364,8 @@ b3VoxelData* createVoxelTorus( float majorRadius, float minorRadius )
 		{
 			for ( float z = -minorRadius + 0.5f; z < minorRadius; z += 1.0f )
 			{
-				float dist2 = ( sqrtf( x * x + y * y ) - majorRadius ) * ( sqrtf( x * x + y * y ) - majorRadius ) + z * z;
+				float dist2 =
+					( sqrtf( x * x + y * y ) - majorRadius ) * ( sqrtf( x * x + y * y ) - majorRadius ) + z * z;
 				if ( dist2 <= r2 )
 				{
 					voxels[count++] = { b3EncodeVoxel( x + halfLength, y + halfLength, z + minorRadius ), 0 };
@@ -482,8 +595,8 @@ public:
 
 		m_voxelsTorus = createVoxelTorus( 10.0f, 6.0f );
 		bodyDef.type = b3BodyType::b3_staticBody;
-		b3Vec3 rotatedCenter =
-			b3RotateVector( b3MakeQuatFromAxisAngle( b3Vec3_axisX, 0.5 * B3_PI ), getVoxelCentroid( m_voxelsTorus, 0.1f ) );
+		b3Vec3 rotatedCenter = b3RotateVector( b3MakeQuatFromAxisAngle( b3Vec3_axisX, 0.5 * B3_PI ),
+											   getVoxelCentroid( m_voxelsTorus, 0.1f ) );
 		bodyDef.position = b3ToPos( b3Sub( { 10.0f, 1.0f, 0.0f }, rotatedCenter ) );
 		bodyDef.rotation = b3MakeQuatFromAxisAngle( b3Vec3_axisX, 0.5 * B3_PI );
 		b3BodyId voxelBody3 = b3CreateBody( m_worldId, &bodyDef );
@@ -514,7 +627,8 @@ private:
 	b3VoxelData* m_voxelsTorus = nullptr;
 };
 
-static int sampleVoxelSphereCollision = RegisterSample( "Voxels", "Voxel Sphere Collision", VoxelSphereCollision::Create );
+static int sampleVoxelSphereCollision =
+	RegisterSample( "Voxels", "Voxel Sphere Collision", VoxelSphereCollision::Create );
 
 class VoxelCapsuleCollision : public Sample
 {
@@ -561,8 +675,8 @@ public:
 
 		m_voxelsTorus = createVoxelTorus( 10.0f, 6.0f );
 		bodyDef.type = b3BodyType::b3_staticBody;
-		b3Vec3 rotatedCenter =
-			b3RotateVector( b3MakeQuatFromAxisAngle( b3Vec3_axisX, 0.5 * B3_PI ), getVoxelCentroid( m_voxelsTorus, 0.1f ) );
+		b3Vec3 rotatedCenter = b3RotateVector( b3MakeQuatFromAxisAngle( b3Vec3_axisX, 0.5 * B3_PI ),
+											   getVoxelCentroid( m_voxelsTorus, 0.1f ) );
 		bodyDef.position = b3ToPos( b3Sub( { 10.0f, 1.0f, 0.0f }, rotatedCenter ) );
 		bodyDef.rotation = b3MakeQuatFromAxisAngle( b3Vec3_axisX, 0.5 * B3_PI );
 		b3BodyId voxelBody3 = b3CreateBody( m_worldId, &bodyDef );
@@ -593,7 +707,8 @@ private:
 	b3VoxelData* m_voxelsTorus = nullptr;
 };
 
-static int sampleVoxelCapsuleCollision = RegisterSample( "Voxels", "Voxel Capsule Collision", VoxelCapsuleCollision::Create );
+static int sampleVoxelCapsuleCollision =
+	RegisterSample( "Voxels", "Voxel Capsule Collision", VoxelCapsuleCollision::Create );
 
 class VoxelHullCollision : public Sample
 {
@@ -640,8 +755,8 @@ public:
 
 		m_voxelsTorus = createVoxelTorus( 10.0f, 6.0f );
 		bodyDef.type = b3BodyType::b3_staticBody;
-		b3Vec3 rotatedCenter =
-			b3RotateVector( b3MakeQuatFromAxisAngle( b3Vec3_axisX, 0.5 * B3_PI ), getVoxelCentroid( m_voxelsTorus, 0.1f ) );
+		b3Vec3 rotatedCenter = b3RotateVector( b3MakeQuatFromAxisAngle( b3Vec3_axisX, 0.5 * B3_PI ),
+											   getVoxelCentroid( m_voxelsTorus, 0.1f ) );
 		bodyDef.position = b3ToPos( b3Sub( { 10.0f, 1.0f, 0.0f }, rotatedCenter ) );
 		bodyDef.rotation = b3MakeQuatFromAxisAngle( b3Vec3_axisX, 0.5 * B3_PI );
 		b3BodyId voxelBody3 = b3CreateBody( m_worldId, &bodyDef );
@@ -725,8 +840,8 @@ public:
 
 		m_voxelsTorus = createVoxelTorus( 10.0f, 6.0f );
 		bodyDef.type = b3BodyType::b3_staticBody;
-		b3Vec3 rotatedCenter =
-			b3RotateVector( b3MakeQuatFromAxisAngle( b3Vec3_axisX, 0.5 * B3_PI ), getVoxelCentroid( m_voxelsTorus, 0.1f ) );
+		b3Vec3 rotatedCenter = b3RotateVector( b3MakeQuatFromAxisAngle( b3Vec3_axisX, 0.5 * B3_PI ),
+											   getVoxelCentroid( m_voxelsTorus, 0.1f ) );
 		bodyDef.position = b3ToPos( b3Sub( { 10.0f, 1.0f, 0.0f }, rotatedCenter ) );
 		bodyDef.rotation = b3MakeQuatFromAxisAngle( b3Vec3_axisX, 0.5 * B3_PI );
 		b3BodyId voxelBody3 = b3CreateBody( m_worldId, &bodyDef );
@@ -799,3 +914,105 @@ private:
 };
 
 static int sampleSingleVoxel = RegisterSample( "Voxels", "Single Voxel", SingleVoxel::Create );
+
+class Tetris : public Sample
+{
+public:
+	Tetris( SampleContext* context )
+		: Sample( context )
+	{
+		if ( context->restart == false )
+		{
+			m_camera->SetView( 0.0f, 25.0f, 10.0f, b3Pos_zero );
+		}
+
+		AddGroundBox( 20.0f );
+		m_tetrisO = createTetrisO();
+		m_tetrisI = createTetrisI();
+		m_tetrisS = createTetrisS();
+		m_tetrisZ = createTetrisZ();
+		m_tetrisL = createTetrisL();
+		m_tetrisJ = createTetrisJ();
+		m_tetrisT = createTetrisT();
+	}
+
+	~Tetris() override
+	{
+		b3DestroyVoxels( m_tetrisO );
+		b3DestroyVoxels( m_tetrisI );
+		b3DestroyVoxels( m_tetrisS );
+		b3DestroyVoxels( m_tetrisZ );
+		b3DestroyVoxels( m_tetrisL );
+		b3DestroyVoxels( m_tetrisJ );
+		b3DestroyVoxels( m_tetrisT );
+	}
+
+	static Sample* Create( SampleContext* context )
+	{
+		return new Tetris( context );
+	}
+
+	void Step() override
+	{
+		Sample::Step();
+		if ( m_context->pause )
+			return;
+
+		m_elapsedTime += m_context->hertz > 0.0f ? 1.0f / m_context->hertz : 0.0f;
+
+		if ( m_elapsedTime >= 2.0f )
+		{
+			m_elapsedTime = 0.0f;
+			m_spawnedCount++;
+
+			switch ( m_spawnedCount % 7 )
+			{
+				case 0:
+					spawnTetris( m_tetrisO );
+					break;
+				case 1:
+					spawnTetris( m_tetrisI );
+					break;
+				case 2:
+					spawnTetris( m_tetrisS );
+					break;
+				case 3:
+					spawnTetris( m_tetrisZ );
+					break;
+				case 4:
+					spawnTetris( m_tetrisL );
+					break;
+				case 5:
+					spawnTetris( m_tetrisJ );
+					break;
+				case 6:
+					spawnTetris( m_tetrisT );
+					break;
+			}
+		}
+	}
+
+	void spawnTetris( b3VoxelData* voxels )
+	{
+		b3BodyDef bodyDef = b3DefaultBodyDef();
+		bodyDef.type = b3BodyType::b3_dynamicBody;
+		bodyDef.position = b3ToPos( b3Sub( { 0.0f, 2.0f, 0.0f }, getVoxelCentroid( voxels, 0.1f ) ) );
+		b3BodyId voxelBody = b3CreateBody( m_worldId, &bodyDef );
+		b3ShapeDef shapeDef = b3DefaultShapeDef();
+
+		b3CreateVoxelShape( voxelBody, &shapeDef, voxels, 0.1f );
+	}
+
+private:
+	float m_elapsedTime = 0.0f;
+	int m_spawnedCount = 0;
+	b3VoxelData* m_tetrisO = nullptr;
+	b3VoxelData* m_tetrisI = nullptr;
+	b3VoxelData* m_tetrisS = nullptr;
+	b3VoxelData* m_tetrisZ = nullptr;
+	b3VoxelData* m_tetrisL = nullptr;
+	b3VoxelData* m_tetrisJ = nullptr;
+	b3VoxelData* m_tetrisT = nullptr;
+};
+
+static int sampleTetris = RegisterSample( "Voxels", "Tetris", Tetris::Create );
