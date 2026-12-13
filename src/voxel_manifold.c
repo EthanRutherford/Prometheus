@@ -1841,20 +1841,15 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 
 	// support directions for B's faces in A space, per face of B
 	b3Vec3 supportDirsBInA[3][2];
-	// offset of support vertex of A in B space, per face of B
-	b3Vec3 supportOffsetsAInB[3][2];
 	// support directions for A's faces in B space, per face of A
 	b3Vec3 supportDirsAInB[3][2];
-	// offset of support vertex of B in A space, per face of A
-	b3Vec3 supportOffsetsBInA[3][2];
 
 	// edge extents along separation axes for SAT tests between voxel edges
 	float edgeExts[3][3] = { 0 };
 
 	// float edgeTolerance = B3_LINEAR_SLOP * vv.invScale;
 
-	{ // precompute support points (vertices on A) for B's faces
-		float voxHalfExtent = 0.5f;
+	{ // precompute support directions for B's faces in A space
 		// -x, +x, -y, +y, -z, +z
 		for ( int i = 0; i < 3; i++ )
 		{
@@ -1862,17 +1857,11 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 			{
 				b3Vec3 normal = { 0.0f, 0.0f, 0.0f };
 				FLT( normal, i ) = ( j == 0 ) ? -1.0f : 1.0f;
-
 				supportDirsBInA[i][j] = b3Neg( b3MulMV( vv.bToAMat, normal ) );
-				b3Vec3 corner = { copysignf( voxHalfExtent, supportDirsBInA[i][j].x ),
-								  copysignf( voxHalfExtent, supportDirsBInA[i][j].y ),
-								  copysignf( voxHalfExtent, supportDirsBInA[i][j].z ) };
-				supportOffsetsAInB[i][j] = b3MulMV( vv.aToBMat, corner );
 			}
 		}
 	}
-	{ // precompute support points (vertices on B) for A's faces
-		float voxHalfExtent = 0.5f;
+	{ // precompute support directions for A's faces in B space
 		// -x, +x, -y, +y, -z, +z
 		for ( int i = 0; i < 3; i++ )
 		{
@@ -1880,12 +1869,7 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 			{
 				b3Vec3 normal = { 0.0f, 0.0f, 0.0f };
 				FLT( normal, i ) = ( j == 0 ) ? -1.0f : 1.0f;
-
 				supportDirsAInB[i][j] = b3Neg( b3MulMV( vv.aToBMat, normal ) );
-				b3Vec3 corner = { copysignf( voxHalfExtent, supportDirsAInB[i][j].x ),
-								  copysignf( voxHalfExtent, supportDirsAInB[i][j].y ),
-								  copysignf( voxHalfExtent, supportDirsAInB[i][j].z ) };
-				supportOffsetsBInA[i][j] = b3MulMV( vv.bToAMat, corner );
 			}
 		}
 	}
