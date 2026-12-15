@@ -426,6 +426,9 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 	voxels->hash = 0;
 	voxels->hash = b3Hash64NonZero( (uint8_t*)voxels, voxels->byteCount );
 	b3DestroyVoxelBitmap( &bitmap );
+	b3DestroyVoxelBitmap( &xProj );
+	b3DestroyVoxelBitmap( &yProj );
+	b3DestroyVoxelBitmap( &zProj );
 
 	return voxels;
 }

@@ -952,6 +952,12 @@ public:
 		return new Tetris( context );
 	}
 
+	bool DrawControls() override
+	{
+		ImGui::Text( "Tetris pieces spawned: %d", m_spawnedCount );
+		return true;
+	}
+
 	void Step() override
 	{
 		Sample::Step();
