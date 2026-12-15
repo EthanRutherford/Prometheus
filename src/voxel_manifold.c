@@ -1382,7 +1382,7 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 	VoxelPairBuffer* LUT[4][4] = {
 		{ NULL, NULL, NULL, NULL },
 		{ NULL, &context->fullPairs, &context->fullPairs, &context->cornerAFaceBPairs },
-		{ NULL, &context->fullPairs, &context->edgePairs, NULL },
+		{ NULL, &context->fullPairs, &context->fullPairs, NULL }, // TMP: for now, edge-edge pairs go through full pairs
 		{ NULL, &context->cornerBFaceAPairs, NULL, NULL },
 	};
 
@@ -2149,6 +2149,18 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 
 	for ( int v = 0; v < vv.edgePairs.count; v++ )
 	{
+		// This logic is currently considered broken. When two edges of the same voxel
+		// are at the same penetration depth with respect to the separating axis, it is
+		// insufficient to simply pick one over the other. Doing so leads to jitter as
+		// the winning edge will flip between the two edges, since the correcting force
+		// will result in more of a torque than a translational correction, leading to
+		// the winning edge alternating and the overlap distance never fully resolving.
+		// For the time being, we instead treat edge-edge pairs as full pairs for now.
+		// This is theoretically more expensive, as it results in more tests and full
+		// sutherland-hodgman clipping, but it does guarantee the correct contact points.
+		// In theory there would be a way to fix this case to better handle the ambiguity,
+		// and restore faster edge-edge pair case.
+
 		b3Vec3 centerA = vv.edgePairs.pairs[v].centerA;
 		b3Vec3 centerB = vv.edgePairs.pairs[v].centerB;
 		b3Vec3 centerBInA = transformPointMat( vv.bToAMat, vv.bToAVec, centerB );
@@ -2159,7 +2171,7 @@ static void collideVoxVox( VoxCollideContext* context, b3Transform bToA, b3Arena
 		int axisA = countr_zero_32( flagsA & ( flagsA >> 3 ) );
 		int axisB = countr_zero_32( flagsB & ( flagsB >> 3 ) );
 
-		EdgePair bestEdgePair = { 0 };
+		EdgePair bestEdgePair = { .sep = -FLT_MAX, .axisA = -1, .axisB = -1 };
 		if ( voxVoxTestEdgePair( &vv, edgeExts, d, flagsA, flagsB, axisA, axisB, &bestEdgePair ) )
 			continue;
 
@@ -2382,8 +2394,11 @@ static void reduceVoxelCluster( VoxCluster* cluster, b3Arena arena )
 		}
 		variance /= cluster->count;
 
+		// Cull points that are more separated than 1 standard deviation from the mean.
+		// We also want to make sure we cull points that have positive separation, as we do not want
+		// to discard any points that actually need active collision resolution.
 		int outCount = 0;
-		float threshold = avgSep + sqrtf( variance );
+		float threshold = b3MaxFloat( avgSep + sqrtf( variance ), B3_LINEAR_SLOP );
 		for ( int i = 0; i < cluster->count; i++ )
 		{
 			if ( cluster->points[i].separation < threshold )
