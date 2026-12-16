@@ -243,7 +243,7 @@ b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def )
 	b3VoxelBitmap yProj = b3CreateVoxelBitmap( (b3AABB){ b3Vec3Of( 0 ), (b3Vec3){ maxWidth, 1, maxWidth } } );
 	b3VoxelBitmap zProj = b3CreateVoxelBitmap( (b3AABB){ b3Vec3Of( 0 ), (b3Vec3){ maxWidth, maxWidth, 1 } } );
 	uint64_t lastCode = def->voxels[0].encoded;
-	b3Uint3 lastPos = { b3DecodeVoxelX( lastCode ), b3DecodeVoxelY( lastCode ), b3DecodeVoxelZ( lastCode ) };
+	b3Vec3i lastPos = { b3DecodeVoxelX( lastCode ), b3DecodeVoxelY( lastCode ), b3DecodeVoxelZ( lastCode ) };
 	b3SetVoxelInBitmap( &bitmap, lastPos.x, lastPos.y, lastPos.z );
 	b3AABB bounds = (b3AABB){
 		{ (float)lastPos.x, (float)lastPos.y, (float)lastPos.z },
@@ -787,15 +787,15 @@ void b3QueryVoxels( const b3VoxelData* voxels, b3AABB query, b3VoxelIteratorFcn*
 	if ( q.lowerBound.x >= q.upperBound.x || q.lowerBound.y >= q.upperBound.y || q.lowerBound.z >= q.upperBound.z )
 		return; // no voxels in the query bounds
 
-	b3Uint3 lower = { (uint32_t)q.lowerBound.x, (uint32_t)q.lowerBound.y, (uint32_t)q.lowerBound.z };
-	b3Uint3 upper = { (uint32_t)q.upperBound.x - 1, (uint32_t)q.upperBound.y - 1, (uint32_t)q.upperBound.z - 1 };
+	b3Vec3i lower = { (int)q.lowerBound.x, (int)q.lowerBound.y, (int)q.lowerBound.z };
+	b3Vec3i upper = { (int)q.upperBound.x - 1, (int)q.upperBound.y - 1, (int)q.upperBound.z - 1 };
 
 	typedef struct StackFrame
 	{
 		const b3VoxelNode* node;
 		uint64_t occupancy;
 		uint64_t code;
-		b3Uint3 pos;
+		b3Vec3i pos;
 	} StackFrame;
 
 	StackFrame stack[B3_MAX_TREE_HEIGHT];
@@ -826,7 +826,7 @@ void b3QueryVoxels( const b3VoxelData* voxels, b3AABB query, b3VoxelIteratorFcn*
 		}
 		else
 		{
-			b3Uint3 pos = stack[height].pos;
+			b3Vec3i pos = stack[height].pos;
 			pos.x |= ( ( bitIndex >> 0 ) & 0x3 ) << ( height * 2 );
 			pos.y |= ( ( bitIndex >> 2 ) & 0x3 ) << ( height * 2 );
 			pos.z |= ( ( bitIndex >> 4 ) & 0x3 ) << ( height * 2 );

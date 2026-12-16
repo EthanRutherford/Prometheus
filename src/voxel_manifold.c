@@ -1306,7 +1306,7 @@ typedef struct IntersectNode
 {
 	const b3VoxelNode* node;
 	uint32_t height;
-	b3Uint3 pos;
+	b3Vec3i pos;
 } IntersectNode;
 
 static void initVoxVoxContext( VoxCollideContext* context, VoxVoxContext* vv, b3Transform bToA, b3Arena* arena )
@@ -1393,10 +1393,8 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 	b3Vec3 nodeMaxInB = b3Add( b3Add( nodeCenterInB, nodeExtentsInB ), b3Vec3Of( context->specDist ) );
 	b3AABB aabbInB = computeVoxelBounds( context->voxelsB, nodeMinInB, nodeMaxInB );
 
-	b3Uint3 lowerInB = { (uint32_t)aabbInB.lowerBound.x, (uint32_t)aabbInB.lowerBound.y,
-						 (uint32_t)aabbInB.lowerBound.z };
-	b3Uint3 upperInB = { (uint32_t)aabbInB.upperBound.x - 1, (uint32_t)aabbInB.upperBound.y - 1,
-						 (uint32_t)aabbInB.upperBound.z - 1 };
+	b3Vec3i lowerInB = { (int)aabbInB.lowerBound.x, (int)aabbInB.lowerBound.y, (int)aabbInB.lowerBound.z };
+	b3Vec3i upperInB = { (int)aabbInB.upperBound.x - 1, (int)aabbInB.upperBound.y - 1, (int)aabbInB.upperBound.z - 1 };
 
 	// determine which types of voxels in B are relevant based on the type of voxels present in A
 	uint64_t occuB = 0;
@@ -1429,10 +1427,9 @@ static void intersectLeaves( VoxVoxContext* context, IntersectNode nodeA, Inters
 		b3Vec3 maxInA = b3Add( b3Add( centerInA, extentsInA ), b3Vec3Of( context->specDist ) );
 		b3AABB aabbInA = computeVoxelBounds( context->voxelsA, minInA, maxInA );
 
-		b3Uint3 lowerInA = { (uint32_t)aabbInA.lowerBound.x, (uint32_t)aabbInA.lowerBound.y,
-							 (uint32_t)aabbInA.lowerBound.z };
-		b3Uint3 upperInA = { (uint32_t)aabbInA.upperBound.x - 1, (uint32_t)aabbInA.upperBound.y - 1,
-							 (uint32_t)aabbInA.upperBound.z - 1 };
+		b3Vec3i lowerInA = { (int)aabbInA.lowerBound.x, (int)aabbInA.lowerBound.y, (int)aabbInA.lowerBound.z };
+		b3Vec3i upperInA = { (int)aabbInA.upperBound.x - 1, (int)aabbInA.upperBound.y - 1,
+							 (int)aabbInA.upperBound.z - 1 };
 
 		// use type of voxel B to filter occupancy to only relevant voxel types in A
 		uint64_t occuA = extA->corners;
@@ -1496,10 +1493,8 @@ static void intersectNodes( VoxVoxContext* context, IntersectNode nodeA, Interse
 			return;
 
 		// filter the occupancy of nodeA and recurse into children
-		b3Uint3 lower = { (uint32_t)aabbInA.lowerBound.x, (uint32_t)aabbInA.lowerBound.y,
-						  (uint32_t)aabbInA.lowerBound.z };
-		b3Uint3 upper = { (uint32_t)aabbInA.upperBound.x - 1, (uint32_t)aabbInA.upperBound.y - 1,
-						  (uint32_t)aabbInA.upperBound.z - 1 };
+		b3Vec3i lower = { (int)aabbInA.lowerBound.x, (int)aabbInA.lowerBound.y, (int)aabbInA.lowerBound.z };
+		b3Vec3i upper = { (int)aabbInA.upperBound.x - 1, (int)aabbInA.upperBound.y - 1, (int)aabbInA.upperBound.z - 1 };
 		uint64_t filteredOccupancy = filterOccupancy( nodeA.node->occupancy, nodeA.pos, lower, upper, nodeA.height );
 		while ( filteredOccupancy )
 		{
@@ -1509,7 +1504,7 @@ static void intersectNodes( VoxVoxContext* context, IntersectNode nodeA, Interse
 			uint32_t childrenOffset = nodeA.node->childrenOffset;
 			uint32_t childIndex = popcount_64( nodeA.node->occupancy & ( ( 1ULL << bitIndex ) - 1 ) );
 
-			b3Uint3 pos = nodeA.pos;
+			b3Vec3i pos = nodeA.pos;
 			pos.x |= ( ( bitIndex >> 0 ) & 0x3 ) << ( nodeA.height * 2 );
 			pos.y |= ( ( bitIndex >> 2 ) & 0x3 ) << ( nodeA.height * 2 );
 			pos.z |= ( ( bitIndex >> 4 ) & 0x3 ) << ( nodeA.height * 2 );
@@ -1539,10 +1534,8 @@ static void intersectNodes( VoxVoxContext* context, IntersectNode nodeA, Interse
 			return;
 
 		// filter the occupancy of nodeB and recurse into children
-		b3Uint3 lower = { (uint32_t)aabbInB.lowerBound.x, (uint32_t)aabbInB.lowerBound.y,
-						  (uint32_t)aabbInB.lowerBound.z };
-		b3Uint3 upper = { (uint32_t)aabbInB.upperBound.x - 1, (uint32_t)aabbInB.upperBound.y - 1,
-						  (uint32_t)aabbInB.upperBound.z - 1 };
+		b3Vec3i lower = { (int)aabbInB.lowerBound.x, (int)aabbInB.lowerBound.y, (int)aabbInB.lowerBound.z };
+		b3Vec3i upper = { (int)aabbInB.upperBound.x - 1, (int)aabbInB.upperBound.y - 1, (int)aabbInB.upperBound.z - 1 };
 		uint64_t filteredOccupancy = filterOccupancy( nodeB.node->occupancy, nodeB.pos, lower, upper, nodeB.height );
 		while ( filteredOccupancy )
 		{
@@ -1552,7 +1545,7 @@ static void intersectNodes( VoxVoxContext* context, IntersectNode nodeA, Interse
 			uint32_t childrenOffset = nodeB.node->childrenOffset;
 			uint32_t childIndex = popcount_64( nodeB.node->occupancy & ( ( 1ULL << bitIndex ) - 1 ) );
 
-			b3Uint3 pos = nodeB.pos;
+			b3Vec3i pos = nodeB.pos;
 			pos.x |= ( ( bitIndex >> 0 ) & 0x3 ) << ( nodeB.height * 2 );
 			pos.y |= ( ( bitIndex >> 2 ) & 0x3 ) << ( nodeB.height * 2 );
 			pos.z |= ( ( bitIndex >> 4 ) & 0x3 ) << ( nodeB.height * 2 );

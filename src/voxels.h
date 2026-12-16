@@ -11,13 +11,8 @@
 // nearly 4 times the length of the grand canyon. But I would walk 500 miles, and I would walk 500 more...
 #define B3_MAX_TREE_HEIGHT 12
 
-// 3D unsigned integer vector for voxel coordinates
-typedef struct b3Uint3
+static inline const b3VoxelNodeExt* getVoxelNodeExt( const b3VoxelData* voxels, const b3VoxelNode* node )
 {
-	uint32_t x, y, z;
-} b3Uint3;
-
-static inline const b3VoxelNodeExt* getVoxelNodeExt( const b3VoxelData* voxels, const b3VoxelNode* node ) {
 	return (b3VoxelNodeExt*)( (uint8_t*)voxels + voxels->extOffset + node->extOffset );
 }
 
@@ -30,7 +25,7 @@ static inline b3AABB computeVoxelBounds( const b3VoxelData* voxels, b3Vec3 lower
 }
 
 // Filter the occupancy bits of a voxel node based on the query bounds at the given height.
-static inline uint64_t filterOccupancy( uint64_t occupancy, b3Uint3 node, b3Uint3 lower, b3Uint3 upper, int height )
+static inline uint64_t filterOccupancy( uint64_t occupancy, b3Vec3i node, b3Vec3i lower, b3Vec3i upper, int height )
 {
 	// LUTS for filtering occupancy bits based on the min and max bounds of the query AABB.
 	// The values in the LUTs represent all bits that are valid for the given min and max of that axis.
@@ -58,13 +53,13 @@ static inline uint64_t filterOccupancy( uint64_t occupancy, b3Uint3 node, b3Uint
 	};
 
 	// compute the min and max values for the node at this height
-	b3Uint3 nodeMin = { node.x >> ( height * 2 ), node.y >> ( height * 2 ), node.z >> ( height * 2 ) };
-	b3Uint3 nodeMax = { nodeMin.x + 3, nodeMin.y + 3, nodeMin.z + 3 };
-	b3Uint3 localLower = { lower.x >> ( height * 2 ), lower.y >> ( height * 2 ), lower.z >> ( height * 2 ) };
-	b3Uint3 localUpper = { upper.x >> ( height * 2 ), upper.y >> ( height * 2 ), upper.z >> ( height * 2 ) };
-	b3Uint3 localMin = { b3MaxInt( nodeMin.x, localLower.x ) & 0x3, b3MaxInt( nodeMin.y, localLower.y ) & 0x3,
+	b3Vec3i nodeMin = { node.x >> ( height * 2 ), node.y >> ( height * 2 ), node.z >> ( height * 2 ) };
+	b3Vec3i nodeMax = { nodeMin.x + 3, nodeMin.y + 3, nodeMin.z + 3 };
+	b3Vec3i localLower = { lower.x >> ( height * 2 ), lower.y >> ( height * 2 ), lower.z >> ( height * 2 ) };
+	b3Vec3i localUpper = { upper.x >> ( height * 2 ), upper.y >> ( height * 2 ), upper.z >> ( height * 2 ) };
+	b3Vec3i localMin = { b3MaxInt( nodeMin.x, localLower.x ) & 0x3, b3MaxInt( nodeMin.y, localLower.y ) & 0x3,
 						 b3MaxInt( nodeMin.z, localLower.z ) & 0x3 };
-	b3Uint3 localMax = { b3MinInt( nodeMax.x, localUpper.x ) & 0x3, b3MinInt( nodeMax.y, localUpper.y ) & 0x3,
+	b3Vec3i localMax = { b3MinInt( nodeMax.x, localUpper.x ) & 0x3, b3MinInt( nodeMax.y, localUpper.y ) & 0x3,
 						 b3MinInt( nodeMax.z, localUpper.z ) & 0x3 };
 
 	// index the LUTs by the local min and max values to get the occupancy masks for each axis
