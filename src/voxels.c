@@ -449,14 +449,14 @@ typedef struct MassAppenderContext
 	b3MassData* voxelMasses;
 } MassAppenderContext;
 
-static void MassAppender( uint64_t code, uint32_t index, void* context )
+static bool MassAppender( b3Vec3i pos, uint32_t index, void* context )
 {
 	MassAppenderContext* ma = (MassAppenderContext*)context;
 	b3MassData* voxelMass = ma->voxelMasses + index;
 
-	float x = ( (float)b3DecodeVoxelX( code ) + 0.5f ) * ma->shape->scale;
-	float y = ( (float)b3DecodeVoxelY( code ) + 0.5f ) * ma->shape->scale;
-	float z = ( (float)b3DecodeVoxelZ( code ) + 0.5f ) * ma->shape->scale;
+	float x = ( (float)pos.x + 0.5f ) * ma->shape->scale;
+	float y = ( (float)pos.y + 0.5f ) * ma->shape->scale;
+	float z = ( (float)pos.z + 0.5f ) * ma->shape->scale;
 	voxelMass->center = (b3Vec3){ x, y, z };
 
 	b3VoxelAttrs* attrs = (b3VoxelAttrs*)( (uint8_t*)ma->shape->data + ma->shape->data->voxelOffset ) + index;
@@ -468,6 +468,7 @@ static void MassAppender( uint64_t code, uint32_t index, void* context )
 
 	ma->massData.mass += voxelMass->mass;
 	ma->massData.center = b3MulAdd( ma->massData.center, voxelMass->mass, voxelMass->center );
+	return true;
 }
 
 b3MassData b3ComputeVoxelMass( const b3Voxels* shape, float baseDensity, b3SurfaceMaterial* materials )
@@ -723,65 +724,19 @@ float b3ComputeVoxelProjectedArea( const b3Voxels* shape, b3Vec3 direction )
 
 void b3IterateVoxels( const b3VoxelData* voxels, b3VoxelIteratorFcn* fcn, void* context )
 {
-	typedef struct StackFrame
-	{
-		const b3VoxelNode* node;
-		uint64_t occupancy;
-		uint64_t code;
-	} StackFrame;
+#define filter( occupancy, pos, height ) ( occupancy )
+#define onVoxel( pos, index )                                                                                          \
+	if ( !fcn( pos, index, context ) )                                                                                 \
+		return;
 
-	StackFrame stack[B3_MAX_TREE_HEIGHT];
-	memset( stack, 0, sizeof( stack ) );
+	B3_VOXEL_TREE_NAV( voxels, filter, onVoxel );
 
-	uint8_t* nodeStart = (uint8_t*)voxels + voxels->nodeOffset;
-
-	uint32_t height = voxels->treeHeight;
-	stack[height].node = (const b3VoxelNode*)( (const uint8_t*)voxels + voxels->nodeOffset );
-	stack[height].occupancy = stack[height].node->occupancy;
-	while ( height <= voxels->treeHeight )
-	{
-		if ( stack[height].occupancy == 0 )
-		{
-			height++;
-			continue;
-		}
-
-		uint32_t bitIndex = countr_zero_64( stack[height].occupancy );
-		stack[height].occupancy &= ~( 1ULL << bitIndex );
-		uint64_t code = stack[height].code | ( (uint64_t)bitIndex << ( height * 6 ) );
-		uint32_t childrenOffset = stack[height].node->childrenOffset;
-		uint32_t childIndex = popcount_64( stack[height].node->occupancy & ( ( 1ULL << bitIndex ) - 1 ) );
-
-		if ( height == 0 )
-		{
-			uint32_t index = ( childrenOffset / sizeof( b3VoxelAttrs ) ) + childIndex;
-			fcn( code, index, context );
-		}
-		else
-		{
-			const b3VoxelNode* childNode =
-				(const b3VoxelNode*)( nodeStart + childrenOffset + childIndex * sizeof( b3VoxelNode ) );
-			stack[--height].node = childNode;
-			stack[height].occupancy = childNode->occupancy;
-			stack[height].code = code;
-		}
-	}
+#undef filter
+#undef onVoxel
 }
 
 void b3QueryVoxels( const b3VoxelData* voxels, b3AABB query, b3VoxelIteratorFcn* fcn, void* context )
 {
-	// this is practically the same as b3IterateVoxels, except we use some really sick bit manipulation
-	// to filter the occupancy bits based on the query bounds. This makes the query operation extremely
-	// efficient, since we only visit the nodes that are actually relevant to the query, and we do zero
-	// actual geometric intersection tests. The rest of the method is identical to b3IterateVoxels, simply
-	// walking the tree based on the occupancy bits, and calling the callback for each voxel that is found.
-	// This makes the only added cost vs b3IterateVoxels the computation of the occupancy filter, which is
-	// extremely fast, with no branching and only a handful of luts and bitwise operations, which is
-	// called once per node. This results in a query operation roughly O(n * log64(n)). That log64(n) is the
-	// height of the tree, which grows extremely slowly, which makes the runtime practically linear, with n
-	// being the number of voxels in the query bounds. This is substantially faster than even a highly
-	// optimized traditional BVH query using successive AABB intersection tests.
-
 	// define the bounds in voxel coordinates
 	b3AABB q = computeVoxelBounds( voxels, query.lowerBound, query.upperBound );
 	if ( q.lowerBound.x >= q.upperBound.x || q.lowerBound.y >= q.upperBound.y || q.lowerBound.z >= q.upperBound.z )
@@ -790,53 +745,14 @@ void b3QueryVoxels( const b3VoxelData* voxels, b3AABB query, b3VoxelIteratorFcn*
 	b3Vec3i lower = { (int)q.lowerBound.x, (int)q.lowerBound.y, (int)q.lowerBound.z };
 	b3Vec3i upper = { (int)q.upperBound.x - 1, (int)q.upperBound.y - 1, (int)q.upperBound.z - 1 };
 
-	typedef struct StackFrame
-	{
-		const b3VoxelNode* node;
-		uint64_t occupancy;
-		uint64_t code;
-		b3Vec3i pos;
-	} StackFrame;
+	// iterate over the voxels, filtering the occupancy based on the query bounds
+#define filter( occupancy, pos, height ) filterOccupancy( occupancy, pos, lower, upper, height )
+#define onVoxel( pos, index )                                                                                          \
+	if ( !fcn( pos, index, context ) )                                                                                 \
+		return;
 
-	StackFrame stack[B3_MAX_TREE_HEIGHT];
-	memset( stack, 0, sizeof( stack ) );
+	B3_VOXEL_TREE_NAV( voxels, filter, onVoxel );
 
-	uint8_t* nodeStart = (uint8_t*)voxels + voxels->nodeOffset;
-	uint32_t height = voxels->treeHeight;
-	stack[height].node = (const b3VoxelNode*)( nodeStart );
-	stack[height].occupancy = filterOccupancy( stack[height].node->occupancy, stack[height].pos, lower, upper, height );
-	while ( height <= voxels->treeHeight )
-	{
-		if ( stack[height].occupancy == 0 )
-		{
-			height++;
-			continue;
-		}
-
-		uint32_t bitIndex = countr_zero_64( stack[height].occupancy );
-		stack[height].occupancy &= ~( 1ULL << bitIndex );
-		uint64_t code = stack[height].code | ( (uint64_t)bitIndex << ( height * 6 ) );
-		uint32_t childrenOffset = stack[height].node->childrenOffset;
-		uint32_t childIndex = popcount_64( stack[height].node->occupancy & ( ( 1ULL << bitIndex ) - 1 ) );
-
-		if ( height == 0 )
-		{
-			uint32_t index = ( childrenOffset / sizeof( b3VoxelAttrs ) ) + childIndex;
-			fcn( code, index, context );
-		}
-		else
-		{
-			b3Vec3i pos = stack[height].pos;
-			pos.x |= ( ( bitIndex >> 0 ) & 0x3 ) << ( height * 2 );
-			pos.y |= ( ( bitIndex >> 2 ) & 0x3 ) << ( height * 2 );
-			pos.z |= ( ( bitIndex >> 4 ) & 0x3 ) << ( height * 2 );
-
-			const b3VoxelNode* childNode =
-				(const b3VoxelNode*)( nodeStart + childrenOffset + childIndex * sizeof( b3VoxelNode ) );
-			stack[--height].node = childNode;
-			stack[height].occupancy = filterOccupancy( childNode->occupancy, pos, lower, upper, height );
-			stack[height].code = code;
-			stack[height].pos = pos;
-		}
-	}
+#undef filter
+#undef onVoxel
 }

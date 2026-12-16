@@ -37,7 +37,7 @@ static b3Vec3 transformPointMat( b3Matrix3 mat, b3Vec3 t, b3Vec3 p )
 	return b3Add( b3MulMV( mat, p ), t );
 }
 
-static void cacheRefreshCallback( uint64_t code, uint32_t index, void* context )
+static bool cacheRefreshCallback( b3Vec3i pos, uint32_t index, void* context )
 {
 	CacheRefreshContext* ctx = (CacheRefreshContext*)context;
 
@@ -45,13 +45,14 @@ static void cacheRefreshCallback( uint64_t code, uint32_t index, void* context )
 
 	// skip occluded voxels, we only want to gather surface voxels
 	if ( ( voxelFlags & b3_voxOccludedMask ) == b3_voxOccludedMask )
-		return;
+		return true;
 
-	*( ctx->cache->vMinX + ctx->cache->count ) = (float)b3DecodeVoxelX( code );
-	*( ctx->cache->vMinY + ctx->cache->count ) = (float)b3DecodeVoxelY( code );
-	*( ctx->cache->vMinZ + ctx->cache->count ) = (float)b3DecodeVoxelZ( code );
+	*( ctx->cache->vMinX + ctx->cache->count ) = (float)pos.x;
+	*( ctx->cache->vMinY + ctx->cache->count ) = (float)pos.y;
+	*( ctx->cache->vMinZ + ctx->cache->count ) = (float)pos.z;
 	*( ctx->cache->flags + ctx->cache->count ) = voxelFlags;
 	ctx->cache->count++;
+	return true;
 }
 
 void refreshVoxCache( b3VoxelContact* contact, const b3VoxelData* voxels, b3AABB bounds )

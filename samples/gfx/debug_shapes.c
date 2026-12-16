@@ -865,18 +865,18 @@ typedef struct VoxelMesherContext
 	EdgeBuilder eb;
 	bool failed;
 } VoxelMesherContext;
-void VoxelMesher( uint64_t code, uint32_t index, void* context )
+bool VoxelMesher( b3Vec3i pos, uint32_t index, void* context )
 {
 	VoxelMesherContext* ctx = (VoxelMesherContext*)context;
 	uint8_t flags = b3GetVoxelAttrs( ctx->voxelData )[index].flags;
 
 	// early out if voxel is fully occluded
 	if ( ( flags & b3_voxOccludedMask ) == b3_voxOccludedMask )
-		return;
+		return true;
 
-	float x = b3DecodeVoxelX( code );
-	float y = b3DecodeVoxelY( code );
-	float z = b3DecodeVoxelZ( code );
+	float x = (float)pos.x;
+	float y = (float)pos.y;
+	float z = (float)pos.z;
 
 	if ( ( flags & b3_posXNeighbor ) == 0 )
 	{
@@ -885,7 +885,7 @@ void VoxelMesher( uint64_t code, uint32_t index, void* context )
 									 (b3Vec3){ 1.0f, 0.0f, 0.0f } ) )
 		{
 			ctx->failed = true;
-			return;
+			return false;
 		}
 	}
 	if ( ( flags & b3_negXNeighbor ) == 0 )
@@ -895,7 +895,7 @@ void VoxelMesher( uint64_t code, uint32_t index, void* context )
 									 (b3Vec3){ -1.0f, 0.0f, 0.0f } ) )
 		{
 			ctx->failed = true;
-			return;
+			return false;
 		}
 	}
 	if ( ( flags & b3_posYNeighbor ) == 0 )
@@ -905,7 +905,7 @@ void VoxelMesher( uint64_t code, uint32_t index, void* context )
 									 (b3Vec3){ 0.0f, 1.0f, 0.0f } ) )
 		{
 			ctx->failed = true;
-			return;
+			return false;
 		}
 	}
 	if ( ( flags & b3_negYNeighbor ) == 0 )
@@ -915,7 +915,7 @@ void VoxelMesher( uint64_t code, uint32_t index, void* context )
 									 (b3Vec3){ 0.0f, -1.0f, 0.0f } ) )
 		{
 			ctx->failed = true;
-			return;
+			return false;
 		}
 	}
 	if ( ( flags & b3_posZNeighbor ) == 0 )
@@ -925,7 +925,7 @@ void VoxelMesher( uint64_t code, uint32_t index, void* context )
 									 (b3Vec3){ 0.0f, 0.0f, 1.0f } ) )
 		{
 			ctx->failed = true;
-			return;
+			return false;
 		}
 	}
 	if ( ( flags & b3_negZNeighbor ) == 0 )
@@ -935,9 +935,11 @@ void VoxelMesher( uint64_t code, uint32_t index, void* context )
 									 (b3Vec3){ 0.0f, 0.0f, -1.0f } ) )
 		{
 			ctx->failed = true;
-			return;
+			return false;
 		}
 	}
+
+	return true;
 }
 
 static MeshHandle BuildVoxels( const b3VoxelData* voxelData )

@@ -527,12 +527,14 @@ B3_API b3VoxelData* b3CreateVoxels( const b3VoxelsDef* def );
 B3_API void b3DestroyVoxels( b3VoxelData* voxels );
 
 /// Callback used by b3IterateVoxels.
-typedef void b3VoxelIteratorFcn( uint64_t code, uint32_t index, void* context );
+typedef bool b3VoxelIteratorFcn( b3Vec3i pos, uint32_t index, void* context );
 
 /// Iterate over all voxels in a voxel shape. The callback is called for each voxel that is present in the shape.
+/// If the callback returns false, iteration stops.
 B3_API void b3IterateVoxels( const b3VoxelData* voxels, b3VoxelIteratorFcn* fcn, void* context );
 
 /// Query a voxel shape for voxels that overlap an AABB. The callback is called for each voxel that overlaps the AABB.
+/// If the callback returns false, iteration stops.
 /// Note: the AABB is assumed to be in voxel space, so be sure to scale it properly by the desired voxel size.
 B3_API void b3QueryVoxels( const b3VoxelData* voxels, b3AABB aabb, b3VoxelIteratorFcn* fcn, void* context );
 

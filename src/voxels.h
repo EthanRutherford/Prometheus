@@ -70,3 +70,55 @@ static inline uint64_t filterOccupancy( uint64_t occupancy, b3Vec3i node, b3Vec3
 	// combine the masks and filter the occupancy bits
 	return occupancy & xMask & yMask & zMask;
 }
+
+#define B3_VOXEL_TREE_NAV( voxels, filter, onVoxel )                                                                   \
+	do                                                                                                                 \
+	{                                                                                                                  \
+		typedef struct StackFrame                                                                                      \
+		{                                                                                                              \
+			const b3VoxelNode* node;                                                                                   \
+			uint64_t occupancy;                                                                                        \
+			b3Vec3i pos;                                                                                               \
+		} StackFrame;                                                                                                  \
+                                                                                                                       \
+		StackFrame stack[B3_MAX_TREE_HEIGHT];                                                                          \
+		memset( stack, 0, sizeof( stack ) );                                                                           \
+                                                                                                                       \
+		uint8_t* nodeStart = (uint8_t*)voxels + voxels->nodeOffset;                                                    \
+		uint32_t height = voxels->treeHeight;                                                                          \
+		stack[height].node = (const b3VoxelNode*)( nodeStart );                                                        \
+		stack[height].occupancy = filter( stack[height].node->occupancy, stack[height].pos, height );                  \
+		while ( height <= voxels->treeHeight )                                                                         \
+		{                                                                                                              \
+			if ( stack[height].occupancy == 0 )                                                                        \
+			{                                                                                                          \
+				height++;                                                                                              \
+				continue;                                                                                              \
+			}                                                                                                          \
+                                                                                                                       \
+			uint32_t bitIndex = countr_zero_64( stack[height].occupancy );                                             \
+			stack[height].occupancy &= ~( 1ULL << bitIndex );                                                          \
+			uint32_t childrenOffset = stack[height].node->childrenOffset;                                              \
+			uint32_t childIndex = popcount_64( stack[height].node->occupancy & ( ( 1ULL << bitIndex ) - 1 ) );         \
+                                                                                                                       \
+			b3Vec3i pos = stack[height].pos;                                                                           \
+			pos.x |= ( ( bitIndex >> 0 ) & 0x3 ) << ( height * 2 );                                                    \
+			pos.y |= ( ( bitIndex >> 2 ) & 0x3 ) << ( height * 2 );                                                    \
+			pos.z |= ( ( bitIndex >> 4 ) & 0x3 ) << ( height * 2 );                                                    \
+                                                                                                                       \
+			if ( height == 0 )                                                                                         \
+			{                                                                                                          \
+				uint32_t index = ( childrenOffset / sizeof( b3VoxelAttrs ) ) + childIndex;                             \
+				onVoxel( pos, index );                                                                                 \
+			}                                                                                                          \
+			else                                                                                                       \
+			{                                                                                                          \
+				const b3VoxelNode* childNode =                                                                         \
+					(const b3VoxelNode*)( nodeStart + childrenOffset + childIndex * sizeof( b3VoxelNode ) );           \
+				stack[--height].node = childNode;                                                                      \
+				stack[height].occupancy = filter( childNode->occupancy, pos, height );                                 \
+				stack[height].pos = pos;                                                                               \
+			}                                                                                                          \
+		}                                                                                                              \
+	}                                                                                                                  \
+	while ( 0 )
