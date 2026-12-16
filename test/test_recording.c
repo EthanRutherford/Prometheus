@@ -2687,7 +2687,7 @@ static int RunThreadedBuoyancy( b3Scheduler* scheduler, b3Recording* rec, b3Worl
 		bodyIds[i] = b3CreateBody( worldId, &bodyDef );
 
 		b3ShapeDef shapeDef = b3DefaultShapeDef();
-		shapeDef.density = densities[i % 4];
+		shapeDef.baseMaterial.density = densities[i % 4];
 
 		switch ( i % 3 )
 		{
