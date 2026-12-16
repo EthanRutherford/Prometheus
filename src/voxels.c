@@ -521,11 +521,70 @@ b3AABB b3ComputeSweptVoxelAABB( const b3Voxels* shape, b3Transform xf1, b3Transf
 
 bool b3OverlapVoxels( const b3Voxels* shape, b3Transform shapeTransform, const b3ShapeProxy* proxy )
 {
-	// TODO: implement
-	B3_UNUSED( shape );
-	B3_UNUSED( shapeTransform );
-	B3_UNUSED( proxy );
-	b3Log( "b3OverlapVoxels: not implemented\n" );
+	// TODO: This works, but it may be possible to do better. Ideally, we would check voxels ordered by closeness.
+	// it's also possible a SAT-based overlap test would be more efficient than GJK for most shapes, but the B3 api
+	// is defined to work on proxies instead of raw shapes, so I don't have access to the sphere/capsule/hull data
+	// directly. Worse, with this API it is impossible to test voxel shapes against voxel shapes, as the proxy/GJK only
+	// works on convex shapes. I'm not sure how I want to deal with that, I may have to extend the API to add new
+	// overlap tests that take shapes as arguments instead of proxies.
+	// That said, this function is not used by the engine itself, so it may not be worth optimizing at this point.
+	// Without an extant use case, I don't want to spend any more time on this.
+	B3_ASSERT( proxy->count > 0 );
+	b3SimplexCache cache = { 0 };
+
+	// get scaled local proxy
+	b3Vec3 buffer[B3_MAX_SHAPE_CAST_POINTS];
+	b3ShapeProxy localProxy = b3MakeLocalProxy( proxy, shapeTransform, buffer );
+	float invScale = 1.0f / shape->scale;
+	localProxy.radius *= invScale;
+	for ( int i = 0; i < localProxy.count; i++ )
+	{
+		buffer[i] = b3MulSV( invScale, buffer[i] );
+	}
+
+	b3AABB aabb = b3ComputeProxyAABB( &localProxy );
+	b3AABB q = computeVoxelBounds( shape->data, aabb.lowerBound, aabb.upperBound );
+	if ( q.lowerBound.x >= q.upperBound.x || q.lowerBound.y >= q.upperBound.y || q.lowerBound.z >= q.upperBound.z )
+		return false; // no voxels in the query bounds
+
+	b3Vec3i lower = { (int)q.lowerBound.x, (int)q.lowerBound.y, (int)q.lowerBound.z };
+	b3Vec3i upper = { (int)q.upperBound.x - 1, (int)q.upperBound.y - 1, (int)q.upperBound.z - 1 };
+
+	b3DistanceInput input;
+	input.proxyB = localProxy;
+	input.transform = b3Transform_identity;
+	input.useRadii = true;
+
+#define filter( occupancy, pos, height ) filterOccupancy( occupancy, pos, lower, upper, height )
+#define onVoxel( pos, index )                                                                                          \
+	do                                                                                                                 \
+	{                                                                                                                  \
+		B3_UNUSED( index );                                                                                            \
+		float x = (float)pos.x;                                                                                        \
+		float y = (float)pos.y;                                                                                        \
+		float z = (float)pos.z;                                                                                        \
+		b3Vec3 boxVertices[] = {                                                                                       \
+			{ x, y, z },		 { x + 1, y, z },	  { x, y + 1, z },	   { x, y, z + 1 },                            \
+			{ x + 1, y + 1, z }, { x + 1, y, z + 1 }, { x, y + 1, z + 1 }, { x + 1, y + 1, z + 1 },                    \
+		};                                                                                                             \
+                                                                                                                       \
+		input.proxyA = (b3ShapeProxy){ boxVertices, 8, 0.0f };                                                         \
+		cache.count = 0;                                                                                               \
+		b3DistanceOutput output = b3ShapeDistance( &input, &cache, NULL, 0 );                                          \
+                                                                                                                       \
+		float tolerance = 0.1f * B3_LINEAR_SLOP;                                                                       \
+		if ( output.distance < tolerance )                                                                             \
+		{                                                                                                              \
+			return true;                                                                                               \
+		}                                                                                                              \
+	}                                                                                                                  \
+	while ( 0 );
+
+	B3_VOXEL_TREE_NAV( shape->data, filter, onVoxel );
+
+#undef filter
+#undef onVoxel
+
 	return false;
 }
 
