@@ -401,19 +401,27 @@ public:
 
 		AddGroundBox( 20.0f );
 
+		m_boxy = createBoxy();
+		m_sphere = createVoxelSphere( 7.0f );
+
 		b3BodyDef bodyDef = b3DefaultBodyDef();
 		bodyDef.type = b3BodyType::b3_dynamicBody;
-		bodyDef.position = { 0.0f, 2.5f, 0.0f };
-		b3BodyId voxelBody = b3CreateBody( m_worldId, &bodyDef );
+		bodyDef.position = b3ToPos( b3Sub( { -2.0f, 2.5f, 0.0f }, getVoxelCentroid( m_boxy, 0.1f ) ) );
+		b3BodyId boxyBody = b3CreateBody( m_worldId, &bodyDef );
 		b3ShapeDef shapeDef = b3DefaultShapeDef();
-		m_voxels = createBoxy();
 
-		b3CreateVoxelShape( voxelBody, &shapeDef, m_voxels, 0.1f );
+		b3CreateVoxelShape( boxyBody, &shapeDef, m_boxy, 0.1f );
+
+		bodyDef.position = b3ToPos( b3Sub( { 2.0f, 2.5f, 0.0f }, getVoxelCentroid( m_sphere, 0.1f ) ) );
+		b3BodyId sphereBody = b3CreateBody( m_worldId, &bodyDef );
+
+		b3CreateVoxelShape( sphereBody, &shapeDef, m_sphere, 0.1f );
 	}
 
 	~BasicVoxels() override
 	{
-		b3DestroyVoxels( m_voxels );
+		b3DestroyVoxels( m_boxy );
+		b3DestroyVoxels( m_sphere );
 	}
 
 	static Sample* Create( SampleContext* context )
@@ -421,7 +429,8 @@ public:
 		return new BasicVoxels( context );
 	}
 
-	b3VoxelData* m_voxels = nullptr;
+	b3VoxelData* m_boxy = nullptr;
+	b3VoxelData* m_sphere = nullptr;
 };
 
 static int sampleBasicVoxels = RegisterSample( "Voxels", "Basic Voxel Shape", BasicVoxels::Create );
