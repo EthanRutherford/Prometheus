@@ -955,6 +955,13 @@ public:
 	bool DrawControls() override
 	{
 		ImGui::Text( "Tetris pieces spawned: %d", m_spawnedCount );
+		ImGui::SliderFloat( "Magnitude", &m_impulse, 0.0f, 2000.0f, "%.0f" );
+
+		if ( ImGui::Button( "Explode" ) )
+		{
+			Explode();
+		}
+
 		return true;
 	}
 
@@ -974,31 +981,31 @@ public:
 			switch ( m_spawnedCount % 7 )
 			{
 				case 0:
-					spawnTetris( m_tetrisO );
+					SpawnTetris( m_tetrisO );
 					break;
 				case 1:
-					spawnTetris( m_tetrisI );
+					SpawnTetris( m_tetrisI );
 					break;
 				case 2:
-					spawnTetris( m_tetrisS );
+					SpawnTetris( m_tetrisS );
 					break;
 				case 3:
-					spawnTetris( m_tetrisZ );
+					SpawnTetris( m_tetrisZ );
 					break;
 				case 4:
-					spawnTetris( m_tetrisL );
+					SpawnTetris( m_tetrisL );
 					break;
 				case 5:
-					spawnTetris( m_tetrisJ );
+					SpawnTetris( m_tetrisJ );
 					break;
 				case 6:
-					spawnTetris( m_tetrisT );
+					SpawnTetris( m_tetrisT );
 					break;
 			}
 		}
 	}
 
-	void spawnTetris( b3VoxelData* voxels )
+	void SpawnTetris( b3VoxelData* voxels )
 	{
 		b3BodyDef bodyDef = b3DefaultBodyDef();
 		bodyDef.type = b3BodyType::b3_dynamicBody;
@@ -1009,9 +1016,20 @@ public:
 		b3CreateVoxelShape( voxelBody, &shapeDef, voxels, 0.1f );
 	}
 
+	void Explode()
+	{
+		b3ExplosionDef def = b3DefaultExplosionDef();
+		def.radius = 16.0f;
+		def.position = { 0.0f, -4.0f, 0.0f };
+		def.impulsePerArea = m_impulse;
+
+		b3World_Explode( m_worldId, &def );
+	}
+
 private:
 	float m_elapsedTime = 0.0f;
 	int m_spawnedCount = 0;
+	float m_impulse = 1000.0f;
 	b3VoxelData* m_tetrisO = nullptr;
 	b3VoxelData* m_tetrisI = nullptr;
 	b3VoxelData* m_tetrisS = nullptr;

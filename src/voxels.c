@@ -519,6 +519,116 @@ b3AABB b3ComputeSweptVoxelAABB( const b3Voxels* shape, b3Transform xf1, b3Transf
 
 /// Voxel shape intersection tests
 
+b3Vec3 b3ClosestPointVoxels( const b3Voxels* shape, b3Vec3 point, float* distance )
+{
+	const b3VoxelData* voxels = shape->data;
+	point = b3MulSV( 1.0f / shape->scale, point );
+
+	b3Vec3 bestPoint = { 0 };
+	float bestDistSqr = FLT_MAX;
+
+	typedef struct StackFrame
+	{
+		const b3VoxelNode* node;
+		b3Vec3i pos;
+		int height;
+		float distSqr;
+	} StackFrame;
+
+	StackFrame stack[B3_MAX_TREE_HEIGHT * 64];
+	int stackPtr = 1;
+
+	uint8_t* nodeStart = (uint8_t*)voxels + voxels->nodeOffset;
+	stack[0].node = (const b3VoxelNode*)( nodeStart );
+	stack[0].pos = (b3Vec3i){ 0, 0, 0 };
+	stack[0].height = voxels->treeHeight;
+	stack[0].distSqr = 0.0f;
+
+	while ( stackPtr > 0 )
+	{
+		stackPtr--;
+
+		// bestDistSqr could have been updated since this node was added, so recheck
+		if (stack[stackPtr].distSqr >= bestDistSqr)
+			continue;
+
+		const b3VoxelNode* node = stack[stackPtr].node;
+		b3Vec3i pos = stack[stackPtr].pos;
+		int height = stack[stackPtr].height;
+
+		if ( height == 0 )
+		{
+			// leaf node: iterate through occupied voxels and update best distance
+			// for performance, only consider the exterior voxels, skipping internal voxels.
+			const b3VoxelNodeExt* ext = getVoxelNodeExt( voxels, node );
+			uint64_t occupancy = ext->corners | ext->edges | ext->faces;
+			while ( occupancy )
+			{
+				uint32_t bitIndex = countr_zero_64( occupancy );
+				occupancy &= ~( 1ULL << bitIndex );
+
+				b3Vec3 voxMin = {
+					(float)( pos.x | ( ( bitIndex >> 0 ) & 0x3 ) ),
+					(float)( pos.y | ( ( bitIndex >> 2 ) & 0x3 ) ),
+					(float)( pos.z | ( ( bitIndex >> 4 ) & 0x3 ) ),
+				};
+
+				b3Vec3 closestPoint = b3Clamp( point, voxMin, b3Add( voxMin, b3Vec3Of( 1.0f ) ) );
+				float distSqr = b3LengthSquared( b3Sub( point, closestPoint ) );
+				if ( distSqr < bestDistSqr )
+				{
+					bestDistSqr = distSqr;
+					bestPoint = closestPoint;
+				}
+			}
+		}
+		else
+		{
+			// intermediate node: add child nodes to the stack such that closer nodes are processed first
+			int stackStart = stackPtr;
+			uint64_t occupancy = node->occupancy;
+			uint32_t childrenOffset = node->childrenOffset;
+
+			while ( occupancy )
+			{
+				uint32_t bitIndex = countr_zero_64( occupancy );
+				occupancy &= ~( 1ULL << bitIndex );
+				uint32_t childIndex = popcount_64( node->occupancy & ( ( 1ULL << bitIndex ) - 1 ) );
+
+				b3Vec3 nodeMin = {
+					(float)( pos.x | ( ( bitIndex >> 0 ) & 0x3 ) << ( height * 2 ) ),
+					(float)( pos.y | ( ( bitIndex >> 2 ) & 0x3 ) << ( height * 2 ) ),
+					(float)( pos.z | ( ( bitIndex >> 4 ) & 0x3 ) << ( height * 2 ) ),
+				};
+
+				b3Vec3 nodeMax = b3Add( nodeMin, b3Vec3Of( (float)( 1 << ( height * 2 ) ) ) );
+				b3Vec3 closestPoint = b3Clamp( point, nodeMin, nodeMax );
+				float distSqr = b3LengthSquared( b3Sub( point, closestPoint ) );
+				if ( distSqr < bestDistSqr )
+				{
+					// insert sort child node into stack
+					int i = stackPtr;
+					while ( i > stackStart && stack[i - 1].distSqr < distSqr )
+					{
+						stack[i] = stack[i - 1];
+						i--;
+					}
+
+					stack[i].node =
+						(const b3VoxelNode*)( nodeStart + childrenOffset + childIndex * sizeof( b3VoxelNode ) );
+					stack[i].pos = (b3Vec3i){ (int)nodeMin.x, (int)nodeMin.y, (int)nodeMin.z };
+					stack[i].height = height - 1;
+					stack[i].distSqr = distSqr;
+					stackPtr++;
+				}
+			}
+		}
+	}
+
+	*distance = sqrtf( bestDistSqr ) * shape->scale;
+	return b3MulSV( shape->scale, bestPoint );
+}
+
 bool b3OverlapVoxels( const b3Voxels* shape, b3Transform shapeTransform, const b3ShapeProxy* proxy )
 {
 	// TODO: This works, but it may be possible to do better. Ideally, we would check voxels ordered by closeness.

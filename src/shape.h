@@ -225,6 +225,7 @@ bool b3IsValidMesh( const b3MeshData* meshData );
 
 b3AABB b3ComputeSweptVoxelAABB( const b3Voxels* shape, b3Transform xf1, b3Transform xf2 );
 float b3ComputeVoxelProjectedArea( const b3Voxels* shape, b3Vec3 direction );
+b3Vec3 b3ClosestPointVoxels(const b3Voxels* voxels, b3Vec3 point, float* distance);
 
 static inline bool b3ShouldShapesCollide( b3Filter filterA, b3Filter filterB )
 {

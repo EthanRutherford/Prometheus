@@ -4016,18 +4016,29 @@ static bool ExplosionCallback( int proxyId, uint64_t userData, void* context )
 	// far from the origin. Everything below runs in that near-origin frame.
 	b3Vec3 localPosition = b3InvTransformWorldPoint( xf, explosionContext->position );
 
-	b3DistanceInput input;
-	input.proxyA = b3MakeShapeProxy( shape );
-	input.proxyB = (b3ShapeProxy){ &localPosition, 1, 0.0f };
-	input.transform = b3Transform_identity;
-	input.useRadii = true;
+	b3Vec3 closestPoint;
+	float distance;
+	if (shape->type == b3_voxelShape)
+	{
+		closestPoint = b3ClosestPointVoxels( &shape->voxels, localPosition, &distance );
+	}
+	else
+	{
+		b3DistanceInput input;
+		input.proxyA = b3MakeShapeProxy( shape );
+		input.proxyB = (b3ShapeProxy){ &localPosition, 1, 0.0f };
+		input.transform = b3Transform_identity;
+		input.useRadii = true;
 
-	b3SimplexCache cache = { 0 };
-	b3DistanceOutput output = b3ShapeDistance( &input, &cache, NULL, 0 );
+		b3SimplexCache cache = { 0 };
+		b3DistanceOutput output = b3ShapeDistance( &input, &cache, NULL, 0 );
+		closestPoint = output.pointA;
+		distance = output.distance;
+	}
 
 	float radius = explosionContext->radius;
 	float falloff = explosionContext->falloff;
-	if ( output.distance > radius + falloff )
+	if ( distance > radius + falloff )
 	{
 		return true;
 	}
@@ -4040,8 +4051,7 @@ static bool ExplosionCallback( int proxyId, uint64_t userData, void* context )
 	}
 
 	// Witness point is already in the body local query frame
-	b3Vec3 closestPoint = output.pointA;
-	if ( output.distance == 0.0f )
+	if ( distance == 0.0f )
 	{
 		closestPoint = b3GetShapeCentroid( shape );
 	}
@@ -4058,9 +4068,9 @@ static bool ExplosionCallback( int proxyId, uint64_t userData, void* context )
 
 	float area = b3GetShapeProjectedArea( shape, direction );
 	float scale = 1.0f;
-	if ( output.distance > radius && falloff > 0.0f )
+	if ( distance > radius && falloff > 0.0f )
 	{
-		scale = b3ClampFloat( ( radius + falloff - output.distance ) / falloff, 0.0f, 1.0f );
+		scale = b3ClampFloat( ( radius + falloff - distance ) / falloff, 0.0f, 1.0f );
 	}
 
 	float magnitude = explosionContext->impulsePerArea * area * scale * shape->explosionScale;
